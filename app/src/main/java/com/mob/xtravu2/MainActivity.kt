@@ -8,6 +8,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import dagger.hilt.android.AndroidEntryPoint
 import com.mob.xtravu2.ui.model.Screen
 import com.mob.xtravu2.ui.view.ActivationScreen
+import com.mob.xtravu2.ui.view.OnBoardingScreen
 import com.mob.xtravu2.ui.view.PlayerScreen
 import com.mob.xtravu2.ui.view.SettingsScreen
 import com.mob.xtravu2.ui.view.SplashScreen
@@ -24,6 +25,7 @@ class MainActivity : ComponentActivity() {
 
             when (uiState.value.screen) {
                 Screen.Splash -> SplashScreen()
+                Screen.OnBoarding -> OnBoardingScreen(viewModel)
                 Screen.Activation -> ActivationScreen(viewModel)
                 Screen.Player -> PlayerScreen(viewModel)
                 Screen.Settings -> SettingsScreen(viewModel)

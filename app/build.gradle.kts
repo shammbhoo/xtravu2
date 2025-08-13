@@ -1,20 +1,19 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
-    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.ksp)
+    alias(libs.plugins.kotlin.serialization)
     id("dagger.hilt.android.plugin")
-    id("org.jetbrains.kotlin.kapt") // ✅ Required for annotation processing
-
 }
 
 android {
     namespace = "com.mob.xtravu2"
-    compileSdk = 35
+    compileSdk = 34
 
     defaultConfig {
         applicationId = "com.mob.xtravu2"
         minSdk = 24
-        targetSdk = 35
+        targetSdk = 34
         versionCode = 1
         versionName = "1.0"
 
@@ -31,14 +30,17 @@ android {
         }
     }
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
+        sourceCompatibility = JavaVersion.VERSION_1_8
+        targetCompatibility = JavaVersion.VERSION_1_8
     }
     kotlinOptions {
-        jvmTarget = "11"
+        jvmTarget = "1.8"
     }
     buildFeatures {
         compose = true
+    }
+    composeOptions {
+        kotlinCompilerExtensionVersion = "1.5.1"
     }
 }
 
@@ -62,6 +64,31 @@ dependencies {
 
     // ✅ Hilt dependencies
     implementation(libs.hilt.android)
-    kapt(libs.hilt.compiler)
+    ksp(libs.hilt.compiler)
     implementation(libs.hilt.navigation.compose)
+    
+    // ✅ Add missing Hilt annotation processor
+    ksp("com.google.dagger:hilt-compiler:2.48")
+    
+    // ✅ Supabase dependencies
+    implementation(libs.supabase.kotlin)
+    implementation(libs.supabase.postgrest)
+    implementation(libs.supabase.auth)
+    implementation(libs.supabase.realtime)
+    implementation(libs.supabase.storage)
+    implementation(libs.coroutines.android)
+    
+    // ✅ Ktor HTTP client engine for Android (required by Supabase)
+    implementation(libs.ktor.client.android)
+    
+    // ✅ Kotlinx Serialization for JSON handling
+    implementation(libs.kotlinx.serialization)
+    
+    // ✅ Additional Ktor dependencies for better Android support
+    implementation("io.ktor:ktor-client-core:2.3.7")
+    implementation("io.ktor:ktor-client-json:2.3.7")
+    implementation("io.ktor:ktor-client-logging:2.3.7")
+    
+    // ✅ Coil for image loading
+    implementation("io.coil-kt:coil-compose:2.5.0")
 }
