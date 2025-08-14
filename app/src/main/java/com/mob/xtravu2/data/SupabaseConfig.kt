@@ -1,0 +1,56 @@
+package com.mob.xtravu2.data
+
+import android.util.Log
+import io.github.jan.supabase.SupabaseClient
+import io.github.jan.supabase.createSupabaseClient
+import io.github.jan.supabase.gotrue.Auth
+import io.github.jan.supabase.gotrue.auth
+import io.github.jan.supabase.postgrest.Postgrest
+import io.github.jan.supabase.postgrest.postgrest
+import io.github.jan.supabase.postgrest.rpc
+import io.github.jan.supabase.realtime.Realtime
+import io.github.jan.supabase.realtime.realtime
+import io.github.jan.supabase.storage.Storage
+import io.github.jan.supabase.storage.storage
+import io.ktor.client.engine.okhttp.OkHttp
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class SupabaseConfig @Inject constructor() {
+    
+    companion object {
+        private const val TAG = "SupabaseConfig"
+        // TODO: Replace with your actual Supabase project URL and anon key
+        private const val SUPABASE_URL = "https://qnychtapequjwndsblki.supabase.co"
+        private const val SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFueWNodGFwZXF1anduZHNibGtpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTQ2MzU0NTcsImV4cCI6MjA3MDIxMTQ1N30.i79ADYEa0NeWr8yd4a2QPibRiRk9-9BWaBJ6eTZQRmE"
+    }
+    
+    private val client: SupabaseClient by lazy {
+        try {
+            Log.d(TAG, "Initializing Supabase client...")
+            createSupabaseClient(
+                supabaseUrl = SUPABASE_URL,
+                supabaseKey = SUPABASE_ANON_KEY
+            ) {
+                install(Auth)
+                install(Postgrest)
+                install(Realtime)
+                install(Storage)
+                
+                // Use OkHttp engine with WebSocket support and better Android compatibility
+                httpEngine = OkHttp.create()
+            }.also {
+                Log.d(TAG, "Supabase client initialized successfully")
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to initialize Supabase client", e)
+            throw e
+        }
+    }
+    
+    val auth get() = client.auth
+    val database get() = client.postgrest
+    val realtime get() = client.realtime
+    val storage get() = client.storage
+} 
