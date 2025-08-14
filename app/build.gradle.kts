@@ -78,8 +78,8 @@ dependencies {
     implementation(libs.supabase.storage)
     implementation(libs.coroutines.android)
     
-    // ✅ Ktor HTTP client engine for Android (required by Supabase)
-    implementation(libs.ktor.client.android)
+    // ✅ Ktor HTTP client engine with WebSocket support (required by Supabase Realtime)
+    implementation(libs.ktor.client.okhttp)
     
     // ✅ Kotlinx Serialization for JSON handling
     implementation(libs.kotlinx.serialization)
@@ -88,6 +88,7 @@ dependencies {
     implementation("io.ktor:ktor-client-core:2.3.7")
     implementation("io.ktor:ktor-client-json:2.3.7")
     implementation("io.ktor:ktor-client-logging:2.3.7")
+    implementation("io.ktor:ktor-client-websockets:2.3.7")
     
     // ✅ Coil for image loading
     implementation("io.coil-kt:coil-compose:2.5.0")

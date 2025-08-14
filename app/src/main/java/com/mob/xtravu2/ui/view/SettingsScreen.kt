@@ -38,7 +38,9 @@ fun SettingsScreenContent(
     onShowProgressBarToggle: () -> Unit = {},
     deviceId: String = "",
     deviceOtp: String = "",
-    isGeneratingOtp: Boolean = false
+    isGeneratingOtp: Boolean = false,
+    isSubscriptionActive: Boolean = false,
+    error: String? = null
 ) {
     // 30-second timer effect
   /*  LaunchedEffect(Unit) {
@@ -127,6 +129,7 @@ fun SettingsScreenContent(
                     )
                     
                     Spacer(modifier = Modifier.height(16.dp))
+
                     
                     Divider(color = Color.Gray, thickness = 1.dp)
                     
@@ -333,6 +336,7 @@ fun SettingsScreenContent(
                             }
                         }
                     }
+
                 }
             }
         }
@@ -346,9 +350,22 @@ fun SettingsScreen(viewModel: AppViewModel) {
     var autolaunch by remember { mutableStateOf(true) }
     val context = LocalContext.current
 
-    val deviceId=viewModel.getDeviceId(context)
-    viewModel.generateDeviceOtp(deviceId)
-     viewModel.subscribeToDeviceChanges(deviceId)
+    val deviceId = viewModel.getDeviceId(context)
+    
+    // Generate OTP only once when the screen is displayed
+    LaunchedEffect(deviceId) {
+        if (deviceId.isNotEmpty()) {
+            viewModel.generateDeviceOtp(deviceId)
+        }
+    }
+    
+    // Subscribe to device changes only once when the screen is displayed
+    LaunchedEffect(deviceId) {
+        if (deviceId.isNotEmpty()) {
+            viewModel.subscribeToDeviceChanges(deviceId)
+        }
+    }
+    
     SettingsScreenContent(
         onBackClick = { viewModel.goToOnBoarding() },
         onPairDeviceClick = { /* TODO: Pair device */ },
@@ -358,9 +375,11 @@ fun SettingsScreen(viewModel: AppViewModel) {
         showProgressBar = showProgressBar,
         onAutolaunchToggle = { autolaunch = !autolaunch },
         onShowProgressBarToggle = { showProgressBar = !showProgressBar },
-        deviceId = viewModel.getDeviceId(context),
+        deviceId = deviceId,
         deviceOtp = state.deviceOtp,
-        isGeneratingOtp = state.isGeneratingOtp
+        isGeneratingOtp = state.isGeneratingOtp,
+        isSubscriptionActive = state.isSubscriptionActive,
+        error = state.error, // Pass the error state
     )
 }
 
@@ -378,7 +397,9 @@ fun SettingsScreenPreview() {
             onShowProgressBarToggle = { showProgressBar = !showProgressBar },
             onNavigateToPlayer = {},
             deviceOtp = "xxxxxx",
-            isGeneratingOtp = false
+            isGeneratingOtp = false,
+            isSubscriptionActive = true,
+            error = null
         )
     }
 }

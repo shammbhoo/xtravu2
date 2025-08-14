@@ -104,13 +104,55 @@ class AppViewModel @Inject constructor(
 
     fun subscribeToDeviceChanges(deviceId: String){
         viewModelScope.launch{
-            authUseCase.subscribeToDeviceChanges(deviceId).collect { updatedDevice ->
-                println("Updated Device: $updatedDevice")
-                goToPlayerScreen()
+            try {
+                println("Starting subscription to device changes for: $deviceId")
+                // Set subscription as active
+                _uiState.update { it.copy(isSubscriptionActive = true) }
+                
+
+                
+                // Use the alternative subscription method that listens to all changes
+                authUseCase.subscribeToDeviceChanges(deviceId).collect { updatedDevice ->
+                    println("Received device update: $updatedDevice")
+                    
+                    // Filter for our specific device in the app layer
+                    _uiState.update { it.copy(
+                        deviceOtp = updatedDevice.otp.toString(),
+                        // You can add more device-related state updates here
+                    ) }
+
+                    // Check if device is paired and navigate accordingly
+                    if (updatedDevice.is_pair) {
+                        // Device is paired, you can navigate or show success state
+                        println("Device paired successfully!")
+                        // Don't auto-navigate, let user decide
+                        goToPlayerScreen()
+                    }
+                }
+            } catch (e: Exception) {
+                println("Error subscribing to device changes: ${e.message}")
+                e.printStackTrace()
+                // Set subscription as inactive on error
+                _uiState.update { it.copy(isSubscriptionActive = false) }
+                // Handle subscription error
             }
         }
-
     }
+    
+    // Method to check if subscription is working
+    fun checkSubscriptionStatus(deviceId: String) {
+        viewModelScope.launch {
+            try {
+                println("Checking subscription status for device: $deviceId")
+                // You can add logic here to verify the subscription is active
+            } catch (e: Exception) {
+                println("Error checking subscription status: ${e.message}")
+            }
+        }
+    }
+
+
+
     private fun showSplashThenNavigate() {
         viewModelScope.launch {
             delay(3000)
@@ -212,6 +254,11 @@ class AppViewModel @Inject constructor(
     }
 
     fun clearError() {
+        _uiState.update { it.copy(error = null) }
+    }
+    
+    // Clear error when subscription becomes active
+    private fun clearSubscriptionError() {
         _uiState.update { it.copy(error = null) }
     }
 

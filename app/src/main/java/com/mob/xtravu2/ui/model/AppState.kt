@@ -15,7 +15,8 @@ data class AppState(
     val contentList: List<Content> = emptyList(),
     val isContentPlaying: Boolean = false,
     val deviceOtp: String = "",
-    val isGeneratingOtp: Boolean = false
+    val isGeneratingOtp: Boolean = false,
+    val isSubscriptionActive: Boolean = false
 )
 
 enum class Screen {
