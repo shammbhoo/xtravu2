@@ -1,0 +1,228 @@
+package com.mob.xtravu2.ui.view
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import coil.compose.AsyncImage
+import com.mob.xtravu2.data.model.PlayerContainer
+import com.mob.xtravu2.data.model.PlaylistItem
+import com.mob.xtravu2.data.model.PlaylistItemType
+import com.mob.xtravu2.data.model.toPlaylistItemType
+import com.mob.xtravu2.ui.viewmodel.AppViewModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import android.view.ViewGroup
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.viewinterop.AndroidView
+
+@Composable
+fun MultiPlayerContainer(
+    playerContainers: List<PlayerContainer>,
+    viewModel: AppViewModel,
+    modifier: Modifier = Modifier
+) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    
+    // Sort containers by z-index for proper layering
+    val sortedContainers = playerContainers.sortedBy { it.pos_z }
+    
+    Box(modifier = modifier.fillMaxSize()) {
+        sortedContainers.forEach { container ->
+            PlayerContainer(
+                container = container,
+                viewModel = viewModel,
+                lifecycleOwner = lifecycleOwner,
+                modifier = Modifier
+                    .offset(
+                        x = container.pos_x.dp,
+                        y = container.pos_y.dp
+                    )
+                    .size(
+                        width = container.player_width.dp,
+                        height = container.player_height.dp
+                    )
+                    .zIndex(container.pos_z.toFloat())
+            )
+        }
+    }
+}
+
+@Composable
+fun PlayerContainer(
+    container: PlayerContainer,
+    viewModel: AppViewModel,
+    lifecycleOwner: androidx.lifecycle.LifecycleOwner,
+    modifier: Modifier = Modifier
+) {
+    var currentIndex by remember { mutableStateOf(0) }
+    var playbackJob by remember { mutableStateOf<Job?>(null) }
+    val scope = rememberCoroutineScope()
+    
+    fun playNextItem() {
+        playbackJob?.cancel()
+        
+        if (currentIndex >= container.playlist.size) {
+            currentIndex = 0
+        }
+        
+        val item = container.playlist.getOrNull(currentIndex) ?: return
+        
+        playbackJob = scope.launch {
+            val delayDuration = (item.duration.toDoubleOrNull() ?: 5.0) * 1000
+            delay(delayDuration.toLong())
+            currentIndex = (currentIndex + 1) % container.playlist.size
+            playNextItem()
+        }
+    }
+    
+    // Start playback automatically
+    LaunchedEffect(container.playlist) {
+        if (container.playlist.isNotEmpty()) {
+            currentIndex = 0
+            playNextItem()
+        }
+    }
+    
+    // Handle lifecycle
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> {
+                    if (container.playlist.getOrNull(currentIndex)?.type == "video") {
+                        playbackJob?.cancel()
+                    }
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    if (container.playlist.isNotEmpty()) {
+                        playNextItem()
+                    }
+                }
+                else -> {}
+            }
+        }
+        
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            playbackJob?.cancel()
+        }
+    }
+    
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color.Black)
+    ) {
+        if (container.playlist.isNotEmpty()) {
+            val currentItem = container.playlist[currentIndex]
+            when (currentItem.type.toPlaylistItemType()) {
+                PlaylistItemType.IMAGE -> ImagePlayer(item = currentItem)
+                PlaylistItemType.VIDEO -> VideoPlayer(item = currentItem)
+                PlaylistItemType.WEBPAGE -> WebPagePlayer(item = currentItem)
+                PlaylistItemType.HTMLPACKAGE -> HtmlPackagePlayer(item = currentItem)
+            }
+        }
+    }
+}
+
+@Composable
+fun ImagePlayer(item: PlaylistItem) {
+    AsyncImage(
+        model = item.url,
+        contentDescription = item.name,
+        modifier = Modifier.fillMaxSize(),
+        contentScale = ContentScale.Fit
+    )
+}
+
+@Composable
+fun VideoPlayer(item: PlaylistItem) {
+    val context = LocalContext.current
+    
+    AndroidView(
+        factory = { context ->
+            android.widget.VideoView(context).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                setVideoPath(item.url)
+                setOnPreparedListener { mediaPlayer ->
+                    mediaPlayer.isLooping = false
+                    mediaPlayer.start()
+                }
+                setOnCompletionListener {
+                    // Video completed, will be handled by the timer
+                }
+            }
+        },
+        modifier = Modifier.fillMaxSize()
+    )
+}
+
+@Composable
+fun WebPagePlayer(item: PlaylistItem) {
+    val context = LocalContext.current
+    
+    AndroidView(
+        factory = { context ->
+            WebView(context).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                webViewClient = WebViewClient()
+                settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    loadWithOverviewMode = true
+                    useWideViewPort = true
+                }
+                loadUrl(item.url)
+            }
+        },
+        modifier = Modifier.fillMaxSize()
+    )
+}
+
+@Composable
+fun HtmlPackagePlayer(item: PlaylistItem) {
+    val context = LocalContext.current
+    
+    AndroidView(
+        factory = { context ->
+            WebView(context).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                webViewClient = WebViewClient()
+                settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    allowFileAccess = true
+                    allowContentAccess = true
+                }
+                loadUrl(item.url)
+            }
+        },
+        modifier = Modifier.fillMaxSize()
+    )
+}
