@@ -9,6 +9,9 @@ import com.mob.xtravu2.data.model.Content
 import com.mob.xtravu2.data.model.ContentType
 import com.mob.xtravu2.data.model.OtpResponse
 import com.mob.xtravu2.data.repository.ContentRepository
+import com.mob.xtravu2.data.repository.PlaylistRepository
+import com.mob.xtravu2.data.model.PlaylistConfig
+import com.mob.xtravu2.data.model.PlayerContainer
 
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,7 +27,8 @@ import org.json.JSONObject
 @HiltViewModel
 class AppViewModel @Inject constructor(
     private val authUseCase: AuthUseCase,
-    private val contentRepository: ContentRepository
+    private val contentRepository: ContentRepository,
+    private val playlistRepository: PlaylistRepository
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(AppState())
     val uiState: StateFlow<AppState> = _uiState
@@ -33,6 +37,7 @@ class AppViewModel @Inject constructor(
         checkAuthState()
         showSplashThenNavigate()
         loadContent() // Load content from repository
+        loadPlaylist() // Load playlist configuration
     }
 
     fun getDeviceId(context: Context): String {
@@ -320,5 +325,36 @@ class AppViewModel @Inject constructor(
         } else if (currentList.isNotEmpty()) {
             playContent(currentList.last())
         }
+    }
+
+    private fun loadPlaylist() {
+        viewModelScope.launch {
+            playlistRepository.getPlaylistConfig().collect { config ->
+                _uiState.update { it.copy(
+                    playlistConfig = config,
+                    playerContainers = config.playlist,
+                    isPlaylistMode = true
+                ) }
+            }
+        }
+    }
+
+    fun loadPlaylistFromJson(jsonString: String) {
+        viewModelScope.launch {
+            val config = playlistRepository.loadPlaylistFromJson(jsonString)
+            config?.let {
+                _uiState.update { state ->
+                    state.copy(
+                        playlistConfig = it,
+                        playerContainers = it.playlist,
+                        isPlaylistMode = true
+                    )
+                }
+            }
+        }
+    }
+
+    fun togglePlaylistMode() {
+        _uiState.update { it.copy(isPlaylistMode = !it.isPlaylistMode) }
     }
 }

@@ -1,6 +1,8 @@
 package com.mob.xtravu2.ui.model
 
 import com.mob.xtravu2.data.model.Content
+import com.mob.xtravu2.data.model.PlaylistConfig
+import com.mob.xtravu2.data.model.PlayerContainer
 
 data class AppState(
     val screen: Screen = Screen.Splash,
@@ -16,16 +18,25 @@ data class AppState(
     val isContentPlaying: Boolean = false,
     val deviceOtp: String = "",
     val isGeneratingOtp: Boolean = false,
-    val isSubscriptionActive: Boolean = false
+    val isSubscriptionActive: Boolean = false,
+    // New playlist-related state
+    val playlistConfig: PlaylistConfig? = null,
+    val playerContainers: List<PlayerContainer> = emptyList(),
+    val isPlaylistMode: Boolean = false
 )
 
 enum class Screen {
     Splash, OnBoarding,Activation, Player, Settings
 }
 
-class Constants{
-    var deviceId=""
-
+// Constants
+object Constants {
+    const val VIDEO = "video"
+    const val IMAGE = "image"
+    const val WEBPAGE = "webpage"
+    const val HTMLPACKAGE = "htmlpackage"
 }
+// Fake PlayerType Enum
+enum class PlayerType { EXOPLAYER, MEDIAPLAYER }
 
 fun generateCode(): String = (100000..999999).random().toString()
