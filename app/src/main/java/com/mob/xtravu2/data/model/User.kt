@@ -1,8 +1,10 @@
 package com.mob.xtravu2.data.model
 
+import android.annotation.SuppressLint
 import kotlinx.serialization.Serializable
 import java.util.UUID
 
+@SuppressLint("UnsafeOptInUsageError")
 @Serializable
 data class User(
     val id: String = UUID.randomUUID().toString(),

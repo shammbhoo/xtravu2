@@ -32,6 +32,8 @@ fun SettingsScreenContent(
     onPairDeviceClick: () -> Unit = {},
     onChangePasswordClick: () -> Unit = {},
     onNavigateToPlayer: () -> Unit = {},
+    onTestSubscription: () -> Unit = {},
+    onCheckTableStatus: () -> Unit = {},
     autolaunch: Boolean,
     showProgressBar: Boolean,
     onAutolaunchToggle: () -> Unit = {},
@@ -174,6 +176,8 @@ fun SettingsScreenContent(
                             )
                         }
                     }
+
+
                 }
 
                 // Right section - Settings Options
@@ -396,6 +400,8 @@ fun SettingsScreenPreview() {
             onAutolaunchToggle = { autolaunch = !autolaunch },
             onShowProgressBarToggle = { showProgressBar = !showProgressBar },
             onNavigateToPlayer = {},
+            onTestSubscription = {},
+            onCheckTableStatus = {},
             deviceOtp = "xxxxxx",
             isGeneratingOtp = false,
             isSubscriptionActive = true,

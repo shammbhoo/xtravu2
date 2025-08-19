@@ -1,17 +1,15 @@
 package com.mob.xtravu2.data.model
 
+import android.annotation.SuppressLint
 import kotlinx.serialization.Serializable
 
+@SuppressLint("UnsafeOptInUsageError")
 @Serializable
 data class PlaylistConfig(
     val container_height: Int,
     val container_width: Int,
     val player_type: String,
     val version: Int,
-    val mqtt_username: String,
-    val mqtt_password: String,
-    val mqtt_host_url: String,
-    val ftpp_url: String,
     val playlist: List<PlayerContainer>
 )
 

@@ -3,6 +3,7 @@ package com.mob.xtravu2.ui.model
 import com.mob.xtravu2.data.model.Content
 import com.mob.xtravu2.data.model.PlaylistConfig
 import com.mob.xtravu2.data.model.PlayerContainer
+import com.mob.xtravu2.utils.FileDownloadManager
 
 data class AppState(
     val screen: Screen = Screen.Splash,
@@ -22,7 +23,11 @@ data class AppState(
     // New playlist-related state
     val playlistConfig: PlaylistConfig? = null,
     val playerContainers: List<PlayerContainer> = emptyList(),
-    val isPlaylistMode: Boolean = false
+    val isPlaylistMode: Boolean = false,
+    // Download progress tracking
+    val isDownloading: Boolean = false,
+    val downloadProgress: FileDownloadManager.DownloadProgress? = null,
+    val downloadCompleted: Boolean = false
 )
 
 enum class Screen {

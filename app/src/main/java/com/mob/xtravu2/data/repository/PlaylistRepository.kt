@@ -30,10 +30,6 @@ class PlaylistRepository @Inject constructor() {
             container_width = 1920,
             player_type = "mediaplayer",
             version = 101,
-            mqtt_username = "admin",
-            mqtt_password = "public",
-            mqtt_host_url = "tcp://192.168.31.961:1883",
-            ftpp_url = "http:google.com",
             playlist = listOf(
                 PlayerContainer(
                     pos_x = 0,
@@ -95,7 +91,7 @@ class PlaylistRepository @Inject constructor() {
                             id = 3
                         )
                     )
-                )/*,
+                ),
                 PlayerContainer(
                     pos_x = 500,
                     pos_y = 500,
@@ -143,7 +139,7 @@ class PlaylistRepository @Inject constructor() {
                             id = 2
                         )
                     )
-                )*/
+                )
             )
         )
     }
@@ -204,10 +200,6 @@ class PlaylistRepository @Inject constructor() {
             container_width = jsonObject.getInt("container_width"),
             player_type = jsonObject.getString("player_type"),
             version = jsonObject.getInt("version"),
-            mqtt_username = jsonObject.getString("mqtt_username"),
-            mqtt_password = jsonObject.getString("mqtt_password"),
-            mqtt_host_url = jsonObject.getString("mqtt_host_url"),
-            ftpp_url = jsonObject.getString("ftpp_url"),
             playlist = playerContainers
         )
     }

@@ -2,20 +2,19 @@ package com.mob.xtravu2.data.model
 
 import android.annotation.SuppressLint
 import kotlinx.serialization.Serializable
-import java.util.UUID
 
 @SuppressLint("UnsafeOptInUsageError")
 @Serializable
 data class Otp(
     val id: Int,
     val device_id: String,
-    val otp: Int,
+    val otp: String,
     val otp_expiry: String? = null,
     val otp_created: String? = null,
     val is_pair: Boolean,
-    val device_email: String?=null,
-    val device_password: String?=null,
-    val deivice_metadata: String?=null,
+    val device_email: String? =null,
+    val device_password: String? =null,
+    val device_metadata: String? =null,
     val created_at: String? = null,
     val updatedAt: String? = null
 )
