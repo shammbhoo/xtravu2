@@ -1,5 +1,6 @@
 package com.mob.xtravu2.ui.model
 
+import android.graphics.Bitmap
 import com.mob.xtravu2.data.model.Content
 import com.mob.xtravu2.data.model.PlaylistConfig
 import com.mob.xtravu2.data.model.PlayerContainer
@@ -22,6 +23,7 @@ data class AppState(
     val deviceOtp: String = "",
     val isGeneratingOtp: Boolean = false,
     val isSubscriptionActive: Boolean = false,
+    val qrCodeBitmap: Bitmap? = null,
     // New playlist-related state
     val playlistConfig: PlaylistConfig? = null,
     val playerContainers: List<PlayerContainer> = emptyList(),

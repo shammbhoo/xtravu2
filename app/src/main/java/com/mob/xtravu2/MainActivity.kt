@@ -18,15 +18,22 @@ import com.mob.xtravu2.ui.view.PlayerScreen
 import com.mob.xtravu2.ui.view.SettingsScreen
 import com.mob.xtravu2.ui.view.SplashScreen
 import com.mob.xtravu2.ui.viewmodel.AppViewModel
+import android.util.Log
+import android.view.KeyEvent
 
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+    
+    // Store reference to the ViewModel for remote navigation
+    private lateinit var appViewModel: AppViewModel
+    
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         
         setContent {
             val viewModel: AppViewModel = hiltViewModel()
+            appViewModel = viewModel // Store reference for remote navigation
             val uiState = viewModel.uiState.collectAsState()
 
             // Enable immersive mode when entering player screen
@@ -101,6 +108,26 @@ class MainActivity : ComponentActivity() {
                 enableImmersiveMode()
             }
         }
+    }
+    
+    /**
+     * Handle remote navigation events for TV remotes
+     * This will show the settings button in PlayerScreen when remote navigation keys are pressed
+     */
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+            KeyEvent.KEYCODE_DPAD_CENTER -> {
+                // Remote navigation detected - trigger the AppViewModel
+                if (::appViewModel.isInitialized) {
+                    appViewModel.triggerRemoteNavigation()
+                    Log.d("MainActivity", "Remote navigation key pressed: $keyCode")
+                }
+                return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
     }
     
     override fun onResume() {

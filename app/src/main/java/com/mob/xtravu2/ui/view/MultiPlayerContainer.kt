@@ -40,8 +40,10 @@ fun MultiPlayerContainer(
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
     
-    // Sort containers by z-index for proper layering
-    val sortedContainers = playerContainers.sortedBy { it.pos_z }
+    // Sort containers by z-index for proper layering and filter out containers with null/empty playlists
+    val sortedContainers = playerContainers
+        .filter { !it.playlist.isNullOrEmpty() } // Only include containers with valid playlists
+        .sortedBy { it.pos_z }
     
     Box(modifier = modifier.fillMaxSize()) {
         sortedContainers.forEach { container ->
@@ -78,6 +80,9 @@ fun PlayerContainer(
     fun playNextItem() {
         playbackJob?.cancel()
         
+        // Add null safety check for playlist
+        if (container.playlist.isNullOrEmpty()) return
+        
         if (currentIndex >= container.playlist.size) {
             currentIndex = 0
         }
@@ -94,7 +99,7 @@ fun PlayerContainer(
     
     // Start playback automatically
     LaunchedEffect(container.playlist) {
-        if (container.playlist.isNotEmpty()) {
+        if (!container.playlist.isNullOrEmpty()) {
             currentIndex = 0
             playNextItem()
         }
@@ -105,12 +110,12 @@ fun PlayerContainer(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> {
-                    if (container.playlist.getOrNull(currentIndex)?.type == "video") {
+                    if (container.playlist?.getOrNull(currentIndex)?.type == "video") {
                         playbackJob?.cancel()
                     }
                 }
                 Lifecycle.Event.ON_RESUME -> {
-                    if (container.playlist.isNotEmpty()) {
+                    if (!container.playlist.isNullOrEmpty()) {
                         playNextItem()
                     }
                 }
@@ -129,7 +134,7 @@ fun PlayerContainer(
         modifier = modifier
             .background(Color.Black)
     ) {
-        if (container.playlist.isNotEmpty()) {
+        if (!container.playlist.isNullOrEmpty()) {
             val currentItem = container.playlist[currentIndex]
             when (currentItem.type.toPlaylistItemType()) {
                 PlaylistItemType.IMAGE -> ImagePlayer(item = currentItem)

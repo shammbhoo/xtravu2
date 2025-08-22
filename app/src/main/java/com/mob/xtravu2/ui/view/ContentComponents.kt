@@ -63,6 +63,7 @@ fun VideoContentPlayer(content: Content) {
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
+                println("Video URL::"+content.url)
                 setVideoPath(content.url)
                 setOnPreparedListener { mediaPlayer ->
                     mediaPlayer.isLooping = false

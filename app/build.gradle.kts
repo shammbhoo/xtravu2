@@ -96,6 +96,9 @@ dependencies {
     // ✅ Gson for JSON serialization
     implementation("com.google.code.gson:gson:2.10.1")
     
+    // ✅ ZXing for QR code generation
+    implementation("com.google.zxing:core:3.5.2")
+    implementation("com.google.zxing:javase:3.5.2")
 
      // ✅ Google Play Services Location
     implementation("com.google.android.gms:play-services-location:21.0.1")

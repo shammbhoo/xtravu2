@@ -1,5 +1,27 @@
 package com.mob.xtravu2.ui.view
 
+/*
+ * PlayerScreen - Handles both Playlist Mode and Single Player Mode
+ * 
+ * SETTINGS BUTTON BEHAVIOR:
+ * The settings button is hidden by default and appears when triggered by user interaction.
+ * When shown, the settings button appears in the top-right corner and automatically hides after 20 seconds.
+ * 
+ * TOUCH FUNCTIONALITY:
+ * Touch anywhere on the screen to show the settings button.
+ * The button will appear and auto-hide after 20 seconds.
+ * 
+ * REMOTE NAVIGATION SUPPORT:
+ * Remote navigation is automatically handled through the AppViewModel.
+ * When remote navigation keys (DPAD_UP, DPAD_DOWN, DPAD_LEFT, DPAD_RIGHT, DPAD_CENTER)
+ * are pressed in MainActivity, the AppViewModel triggers a remote navigation event.
+ * The PlayerScreen listens to this event and automatically shows the settings button.
+ * 
+ * MANUAL OVERRIDE (Optional):
+ * Call showSettingsButtonOnActionBarVisible() to manually show the settings button
+ * Call hideSettingsButtonOnActionBarHidden() to manually hide the settings button
+ */
+
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -11,8 +33,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.border
+import androidx.compose.ui.zIndex
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -21,6 +47,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.IconButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -40,12 +67,12 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
+
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.mob.xtravu2.data.SupabaseConfig
 import com.mob.xtravu2.data.model.ContentType
 import com.mob.xtravu2.data.model.DeviceTelemetry
-import com.mob.xtravu2.data.repository.ContentRepository
 import com.mob.xtravu2.data.repository.PlaylistRepository
 import com.mob.xtravu2.data.repository.SupabaseRepository
 import com.mob.xtravu2.domain.usecase.AuthUseCase
@@ -61,6 +88,7 @@ import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.Manifest
+import androidx.lifecycle.viewModelScope
 
 import com.mob.xtravu2.utils.DeviceInfoUtils.toGsonObject
 import com.mob.xtravu2.utils.ImmersiveModeUtils
@@ -69,7 +97,7 @@ import kotlinx.serialization.json.JsonObject
 @Composable
 fun PlayerScreen(viewModel: AppViewModel) {
     val state = viewModel.uiState.collectAsState().value
-
+    println("state player content::"+state.playerContainers)
     // Show playlist mode by default if available
     if (state.isPlaylistMode && state.playerContainers.isNotEmpty()) {
         PlaylistModeScreen(viewModel = viewModel)
@@ -84,6 +112,73 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
     val context = LocalContext.current
     val activity = LocalContext.current as ComponentActivity
     val locationHelper = remember { LocationHelper(activity) }
+    val scope = rememberCoroutineScope()
+    
+    // State to control download progress bar visibility
+    var showDownloadProgress by remember { mutableStateOf(false) }
+    
+    // State to control settings button visibility
+    var showSettingsButton by remember { mutableStateOf(false) }
+    var settingsButtonTimeoutJob by remember { mutableStateOf<Job?>(null) }
+    
+    // Function to show settings button temporarily
+    fun showSettingsButtonTemporarily() {
+        Log.d("PlaylistModeScreen", "showSettingsButtonTemporarily called, current state: $showSettingsButton")
+        showSettingsButton = true
+        settingsButtonTimeoutJob?.cancel()
+        settingsButtonTimeoutJob = scope.launch {
+            delay(20000) // Hide after 20 seconds
+            showSettingsButton = false
+            Log.d("PlaylistModeScreen", "Settings button hidden after timeout")
+        }
+        Log.d("PlaylistModeScreen", "Settings button shown, will hide in 20 seconds")
+    }
+    
+    // Function to show settings button when action bar becomes visible
+    fun showSettingsButtonOnActionBarVisible() {
+        Log.d("PlaylistModeScreen", "Action bar visible, showing settings button")
+        // Only show if not already visible to prevent timer reset
+        if (!showSettingsButton) {
+            showSettingsButtonTemporarily()
+        }
+    }
+    
+    // Function to hide settings button when action bar becomes hidden
+    fun hideSettingsButtonOnActionBarHidden() {
+        Log.d("PlaylistModeScreen", "Action bar hidden, hiding settings button")
+        showSettingsButton = false
+        settingsButtonTimeoutJob?.cancel()
+    }
+    
+    // Listen to remote navigation events from AppViewModel
+    val remoteNavigationTriggered = viewModel.remoteNavigationTriggered.collectAsState().value
+    
+    // Handle remote navigation events from AppViewModel
+    LaunchedEffect(remoteNavigationTriggered) {
+        if (remoteNavigationTriggered) {
+            showSettingsButtonTemporarily()
+        }
+    }
+    
+    // Debug: Log settings button state changes
+    LaunchedEffect(showSettingsButton) {
+        Log.d("PlaylistModeScreen", "Settings button visibility changed to: $showSettingsButton")
+    }
+    
+    // Show download progress bar when downloading starts
+    LaunchedEffect(state.isDownloading) {
+        if (state.isDownloading) {
+            showDownloadProgress = true
+        }
+    }
+    
+    // Hide download progress bar after completion
+    LaunchedEffect(state.downloadCompleted) {
+        if (state.downloadCompleted && showDownloadProgress) {
+            delay(3000) // Wait 3 seconds after completion
+            showDownloadProgress = false
+        }
+    }
     
     // Enable immersive mode when playlist mode is active
     LaunchedEffect(Unit) {
@@ -117,6 +212,8 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
             }
         }
     }
+    
+
 
 
     var locationJson by remember { mutableStateOf<JSONObject?>(null) }
@@ -231,10 +328,51 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
                             // Log error but don't crash
                             android.util.Log.e("PlaylistModeScreen", "Error re-enabling immersive mode on touch: ${e.message}")
                         }
+                        // Show settings button on touch
+                        showSettingsButtonTemporarily()
                     }
                 )
             }
     ) {
+        
+        // Settings button at top-right corner
+        if (showSettingsButton) {
+            Log.d("PlaylistModeScreen", "Rendering settings button - showSettingsButton: $showSettingsButton")
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 16.dp, end = 16.dp)
+                    .zIndex(1000f) // Ensure it appears above other content
+            ) {
+                IconButton(
+                    onClick = {
+                        Log.d("PlaylistModeScreen", "Settings button clicked")
+                        // Navigate to settings screen
+                        viewModel.navigateToSettings()
+                    },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .background(
+                            color = Color.White.copy(alpha = 0.8f), // Increased opacity
+                            shape = CircleShape
+                        )
+                        .border(
+                            width = 2.dp,
+                            color = Color.White,
+                            shape = CircleShape
+                        )
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = "Settings",
+                        tint = Color.Black, // Changed to black for better contrast
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+        } else {
+            Log.d("PlaylistModeScreen", "Settings button not rendered - showSettingsButton: $showSettingsButton")
+        }
         
         // Show download progress if downloading
         if (state.isDownloading) {
@@ -290,6 +428,8 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
                 
 
                 
+
+                
                 // Show any errors
                 state.error?.let { error ->
                     Spacer(modifier = Modifier.height(8.dp))
@@ -306,8 +446,37 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
             }
         }
         
+        // Playing indicator at top (only show when content is playing)
+        if (state.playerContainers.isNotEmpty() && state.downloadCompleted && !state.isDownloading) {
+          /*  Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 16.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Small green dot to indicate playing
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .background(Color.Green, CircleShape)
+                    )
+                    
+                    Text(
+                        text = "Playing Content",
+                        color = Color.Green,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
+                        )
+                    )
+                }
+            }*/
+        }
+        
         // Download progress bar at bottom - only show during active download
-        if (state.isDownloading) {
+        if (state.isDownloading || (showDownloadProgress && state.downloadProgress != null)) {
             Log.d("PlaylistModeScreen", "Showing download progress bar")
             DownloadProgressBar(
                 progress = state.downloadProgress,
@@ -327,41 +496,84 @@ fun DownloadProgressOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.8f)),
+            .background(Color.Black.copy(alpha = 0.9f)),
         contentAlignment = androidx.compose.ui.Alignment.Center
     ) {
         Column(
             horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(24.dp)
         ) {
+            // Main progress indicator
             CircularProgressIndicator(
-                color = Color.White,
-                modifier = Modifier.size(48.dp)
+                color = Color.Green,
+                modifier = Modifier.size(64.dp),
+                strokeWidth = 6.dp
             )
             
+            // Progress details
             progress?.let { prog ->
                 Text(
-                    text = "Downloading ${prog.currentFileName}",
+                    text = "Downloading Content",
                     color = Color.White,
-                    style = MaterialTheme.typography.bodyLarge
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                    )
                 )
                 
+                Text(
+                    text = prog.currentFileName,
+                    color = Color.White.copy(alpha = 0.9f),
+                    style = MaterialTheme.typography.bodyLarge,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                )
+                
+                // Progress bar
+                LinearProgressIndicator(
+                    progress = prog.progress,
+                    modifier = Modifier
+                        .fillMaxWidth(0.8f)
+                        .height(8.dp),
+                    color = Color.Green,
+                    trackColor = Color.White.copy(alpha = 0.3f)
+                )
+                
+                // Progress text
                 Text(
                     text = "File ${prog.currentFile} of ${prog.totalFiles}",
                     color = Color.White.copy(alpha = 0.7f),
                     style = MaterialTheme.typography.bodyMedium
                 )
+                
+                Text(
+                    text = "${(prog.progress * 100).toInt()}% Complete",
+                    color = Color.Green,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
+                    )
+                )
             }
             
+            Spacer(modifier = Modifier.height(16.dp))
+            
+            // Retry button
             Button(
                 onClick = onRetry,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Color.White,
+                    containerColor = Color.Green,
                     contentColor = Color.Black
-                )
+                ),
+                modifier = Modifier.padding(horizontal = 32.dp)
             ) {
-                Text("Retry Download")
+                Text("Retry Download", style = MaterialTheme.typography.bodyMedium)
             }
+            
+            // Note about bottom progress bar
+            Text(
+                text = "Progress bar also shown at bottom of screen",
+                color = Color.White.copy(alpha = 0.6f),
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
         }
     }
 }
@@ -376,13 +588,14 @@ fun DownloadProgressBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(Color.Black.copy(alpha = 0.9f))
-            .padding(8.dp)
+            .background(Color.Black.copy(alpha = 0.95f))
+            .padding(16.dp)
     ) {
         Column(
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (isDownloading && progress != null) {
+                // Download in progress
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -391,47 +604,83 @@ fun DownloadProgressBar(
                     Text(
                         text = "Downloading: ${progress.currentFileName}",
                         color = Color.White,
-                        style = MaterialTheme.typography.bodySmall
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
+                        )
                     )
                     
                     Text(
                         text = "${progress.currentFile}/${progress.totalFiles}",
-                        color = Color.White.copy(alpha = 0.7f),
+                        color = Color.White.copy(alpha = 0.8f),
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
                 
+                // Progress bar with better styling
                 LinearProgressIndicator(
                     progress = progress.progress,
-                    modifier = Modifier.fillMaxWidth(),
-                    color = Color.White,
-                    trackColor = Color.White.copy(alpha = 0.3f)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp),
+                    color = Color.Green,
+                    trackColor = Color.White.copy(alpha = 0.2f)
                 )
+                
+                // Progress percentage
+                Text(
+                    text = "${(progress.progress * 100).toInt()}%",
+                    color = Color.Green,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.align(Alignment.End)
+                )
+                
             } else if (isCompleted) {
+                // Download completed
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Download completed! Playing playlist...",
+                        text = "Download completed! Playing content...",
                         color = Color.Green,
-                        style = MaterialTheme.typography.bodySmall
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
+                        )
                     )
                     
                     Icon(
                         imageVector = Icons.Default.Check,
                         contentDescription = "Completed",
                         tint = Color.Green,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
+                
+                // Auto-hide after completion
+                LaunchedEffect(Unit) {
+                    delay(2000) // Hide after 2 seconds
+                }
+                
             } else {
-                Text(
-                    text = "Preparing playlist...",
-                    color = Color.White,
-                    style = MaterialTheme.typography.bodySmall
-                )
+                // Preparing state
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Preparing content...",
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        color = Color.White,
+                        strokeWidth = 2.dp
+                    )
+                }
             }
         }
     }
@@ -448,6 +697,72 @@ fun SinglePlayerModeScreen(viewModel: AppViewModel) {
     val scope = rememberCoroutineScope()
     val activity = LocalContext.current as ComponentActivity
     val locationHelper = remember { LocationHelper(activity) }
+    
+    // State to control download progress bar visibility
+    var showDownloadProgress by remember { mutableStateOf(false) }
+    
+    // State to control settings button visibility
+    var showSettingsButton by remember { mutableStateOf(false) }
+    var settingsButtonTimeoutJob by remember { mutableStateOf<Job?>(null) }
+    
+    // Function to show settings button temporarily
+    fun showSettingsButtonTemporarily() {
+        Log.d("SinglePlayerModeScreen", "showSettingsButtonTemporarily called, current state: $showSettingsButton")
+        showSettingsButton = true
+        settingsButtonTimeoutJob?.cancel()
+        settingsButtonTimeoutJob = scope.launch {
+            delay(20000) // Hide after 20 seconds
+            showSettingsButton = false
+            Log.d("SinglePlayerModeScreen", "Settings button hidden after timeout")
+        }
+        Log.d("SinglePlayerModeScreen", "Settings button shown, will hide in 20 seconds")
+    }
+    
+    // Function to show settings button when action bar becomes visible
+    fun showSettingsButtonOnActionBarVisible() {
+        Log.d("SinglePlayerModeScreen", "Action bar visible, showing settings button")
+        // Only show if not already visible to prevent timer reset
+        if (!showSettingsButton) {
+            showSettingsButtonTemporarily()
+        }
+    }
+    
+    // Function to hide settings button when action bar becomes hidden
+    fun hideSettingsButtonOnActionBarHidden() {
+        Log.d("SinglePlayerModeScreen", "Action bar hidden, hiding settings button")
+        showSettingsButton = false
+        settingsButtonTimeoutJob?.cancel()
+    }
+    
+    // Listen to remote navigation events from AppViewModel
+    val remoteNavigationTriggered = viewModel.remoteNavigationTriggered.collectAsState().value
+    
+    // Handle remote navigation events from AppViewModel
+    LaunchedEffect(remoteNavigationTriggered) {
+        if (remoteNavigationTriggered) {
+            showSettingsButtonTemporarily()
+        }
+    }
+    
+    // Debug: Log settings button state changes
+    LaunchedEffect(showSettingsButton) {
+        Log.d("SinglePlayerModeScreen", "Settings button visibility changed to: $showSettingsButton")
+    }
+    
+    // Show download progress bar when downloading starts
+    LaunchedEffect(state.isDownloading) {
+        if (state.isDownloading) {
+            showDownloadProgress = true
+        }
+    }
+    
+    // Hide download progress bar after completion
+    LaunchedEffect(state.downloadCompleted) {
+        if (state.downloadCompleted && showDownloadProgress) {
+            delay(3000) // Wait 3 seconds after completion
+            showDownloadProgress = false
+        }
+    }
     
     // Enable immersive mode when single player mode is active
     LaunchedEffect(Unit) {
@@ -482,6 +797,8 @@ fun SinglePlayerModeScreen(viewModel: AppViewModel) {
             if (!state.isSubscriptionActive) break // Stop if not in active state
         }
     }
+    
+
 
 
     var locationJson by remember { mutableStateOf<JSONObject?>(null) }
@@ -551,6 +868,25 @@ fun SinglePlayerModeScreen(viewModel: AppViewModel) {
         }
     }
 
+    // Get device ID and subscribe to device changes for playlist updates
+    val deviceId = viewModel.getDeviceId(context)
+    Log.d("SinglePlayerModeScreen", "Device ID: $deviceId")
+    
+    // Subscribe to device changes only once when the screen is displayed
+    LaunchedEffect(deviceId) {
+        if (deviceId.isNotEmpty()) {
+            Log.d("SinglePlayerModeScreen", "Starting subscription for device: $deviceId")
+            viewModel.subscribeToCheckDevicesForPlaylistUpdate(context, deviceId)
+        } else {
+            Log.w("SinglePlayerModeScreen", "Device ID is empty, cannot subscribe")
+        }
+    }
+    
+    // Debug: Log subscription status changes
+    LaunchedEffect(state.isSubscriptionActive) {
+        Log.d("SinglePlayerModeScreen", "Subscription status changed: ${state.isSubscriptionActive}")
+    }
+
     fun playNextItem() {
         playbackJob?.cancel()
 
@@ -577,31 +913,6 @@ fun SinglePlayerModeScreen(viewModel: AppViewModel) {
         }
     }
 
-/*    // Handle lifecycle pause for videos
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_PAUSE -> {
-                    if (state.currentContent?.type == ContentType.VIDEO) {
-                        viewModel.stopContent()
-                        playbackJob?.cancel()
-                    }
-                }
-                Lifecycle.Event.ON_RESUME -> {
-                    if (state.contentList.isNotEmpty()) {
-                        playNextItem()
-                    }
-                }
-                else -> {}
-            }
-        }
-
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            playbackJob?.cancel()
-        }
-    }*/
 
     Box(
         modifier = Modifier
@@ -617,10 +928,51 @@ fun SinglePlayerModeScreen(viewModel: AppViewModel) {
                             // Log error but don't crash
                             android.util.Log.e("SinglePlayerModeScreen", "Error re-enabling immersive mode on touch: ${e.message}")
                         }
+                        // Show settings button on touch
+                        showSettingsButtonTemporarily()
                     }
                 )
             }
     ) {
+
+        // Settings button at top-right corner
+        if (showSettingsButton) {
+            Log.d("SinglePlayerModeScreen", "Rendering settings button - showSettingsButton: $showSettingsButton")
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 16.dp, end = 16.dp)
+                    .zIndex(1000f) // Ensure it appears above other content
+            ) {
+                IconButton(
+                    onClick = {
+                        Log.d("SinglePlayerModeScreen", "Settings button clicked")
+                        // Navigate to settings screen
+                        viewModel.navigateToSettings()
+                    },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .background(
+                            color = Color.White.copy(alpha = 0.8f), // Increased opacity
+                            shape = CircleShape
+                        )
+                        .border(
+                            width = 2.dp,
+                            color = Color.White,
+                            shape = CircleShape
+                        )
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = "Settings",
+                        tint = Color.Black, // Changed to black for better contrast
+                        modifier = Modifier.size(24.dp)
+                        )
+                }
+            }
+        } else {
+            Log.d("SinglePlayerModeScreen", "Settings button not rendered - showSettingsButton: $showSettingsButton")
+        }
 
         // Content should fill the entire screen
         when {
@@ -632,8 +984,48 @@ fun SinglePlayerModeScreen(viewModel: AppViewModel) {
                 )
             }
             else -> {
-                // Empty state - could add a placeholder here if needed
+
             }
+        }
+        
+        // Playing indicator at top (only show when content is playing)
+        if (state.currentContent != null) {
+          /*  Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 16.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Small blue dot to indicate playing
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .background(Color.Blue, CircleShape)
+                    )
+                    
+                    Text(
+                        text = "Playing Single Content",
+                        color = Color.Blue,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
+                        )
+                    )
+                }
+            }*/
+        }
+        
+        // Download progress bar at bottom - show during active download in both modes
+        if (state.isDownloading || (showDownloadProgress && state.downloadProgress != null)) {
+            Log.d("SinglePlayerModeScreen", "Showing download progress bar")
+            DownloadProgressBar(
+                progress = state.downloadProgress,
+                isDownloading = state.isDownloading,
+                isCompleted = state.downloadCompleted,
+                modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
+            )
         }
     }
 }

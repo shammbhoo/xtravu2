@@ -50,6 +50,20 @@ data class PlaylistConfig(
     val playlist: List<PlayerContainer>
 )
 
+// New data model that matches the actual server response
+data class ServerPlaylistConfig(
+    val playlist: List<PlaylistItem>,
+    val playlist_width: Int,
+    val playlist_height: Int
+)
+
+// Legacy data model for backward compatibility
+data class LegacyPlaylistConfig(
+    val player_type: String,
+    val version: Int,
+    val playlist: List<PlayerContainer>
+)
+
 
 data class PlayerContainer(
     val pos_x: Int,
