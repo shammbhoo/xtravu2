@@ -1,9 +1,14 @@
 package com.mob.xtravu2
 
 import android.os.Bundle
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.hilt.navigation.compose.hiltViewModel
 import dagger.hilt.android.AndroidEntryPoint
 import com.mob.xtravu2.ui.model.Screen
@@ -19,9 +24,18 @@ import com.mob.xtravu2.ui.viewmodel.AppViewModel
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        
         setContent {
             val viewModel: AppViewModel = hiltViewModel()
             val uiState = viewModel.uiState.collectAsState()
+
+            // Enable immersive mode when entering player screen
+            LaunchedEffect(uiState.value.screen) {
+                when (uiState.value.screen) {
+                    Screen.Player -> enableImmersiveMode()
+                    else -> disableImmersiveMode()
+                }
+            }
 
             when (uiState.value.screen) {
                 Screen.Splash -> SplashScreen()
@@ -31,5 +45,74 @@ class MainActivity : ComponentActivity() {
                 Screen.Settings -> SettingsScreen(viewModel)
             }
         }
+    }
+    
+    private fun enableImmersiveMode() {
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                // Android 11+ (API 30+)
+                window.setDecorFitsSystemWindows(false)
+                window.insetsController?.let { controller ->
+                    controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                    controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                }
+            } else {
+                // Android 10 and below
+                @Suppress("DEPRECATION")
+                window.decorView.systemUiVisibility = (
+                    View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                )
+            }
+        } catch (e: Exception) {
+            // Log error but don't crash
+            android.util.Log.e("MainActivity", "Error enabling immersive mode: ${e.message}")
+        }
+    }
+    
+    private fun disableImmersiveMode() {
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                // Android 11+ (API 30+)
+                window.setDecorFitsSystemWindows(true)
+                window.insetsController?.let { controller ->
+                    controller.show(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                }
+            } else {
+                // Android 10 and below
+                @Suppress("DEPRECATION")
+                window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+            }
+        } catch (e: Exception) {
+            // Log error but don't crash
+            android.util.Log.e("MainActivity", "Error disabling immersive mode: ${e.message}")
+        }
+    }
+    
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            // Re-enable immersive mode when window gains focus with a small delay
+            window.decorView.post {
+                enableImmersiveMode()
+            }
+        }
+    }
+    
+    override fun onResume() {
+        super.onResume()
+        // Re-enable immersive mode when activity resumes with a small delay
+        window.decorView.post {
+            enableImmersiveMode()
+        }
+    }
+    
+    override fun onPause() {
+        super.onPause()
+        // Keep immersive mode active even when paused
     }
 }

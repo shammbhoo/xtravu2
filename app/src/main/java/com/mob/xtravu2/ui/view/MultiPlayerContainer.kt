@@ -127,7 +127,6 @@ fun PlayerContainer(
     
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
             .background(Color.Black)
     ) {
         if (container.playlist.isNotEmpty()) {
@@ -148,7 +147,7 @@ fun ImagePlayer(item: PlaylistItem) {
         model = item.url,
         contentDescription = item.name,
         modifier = Modifier.fillMaxSize(),
-        contentScale = ContentScale.Fit
+        contentScale = ContentScale.FillBounds
     )
 }
 

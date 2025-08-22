@@ -38,6 +38,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.mob.xtravu2.data.SupabaseConfig
@@ -60,6 +62,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.Manifest
 
+import com.mob.xtravu2.utils.DeviceInfoUtils.toGsonObject
+import com.mob.xtravu2.utils.ImmersiveModeUtils
+import kotlinx.serialization.json.JsonObject
+
 @Composable
 fun PlayerScreen(viewModel: AppViewModel) {
     val state = viewModel.uiState.collectAsState().value
@@ -78,6 +84,39 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
     val context = LocalContext.current
     val activity = LocalContext.current as ComponentActivity
     val locationHelper = remember { LocationHelper(activity) }
+    
+    // Enable immersive mode when playlist mode is active
+    LaunchedEffect(Unit) {
+        // Add a small delay to ensure activity is fully initialized
+        kotlinx.coroutines.delay(100)
+        try {
+            ImmersiveModeUtils.enableStickyImmersiveMode(activity)
+        } catch (e: Exception) {
+            // Log error but don't crash
+            android.util.Log.e("PlaylistModeScreen", "Error enabling immersive mode: ${e.message}")
+        }
+    }
+    
+    // Ensure immersive mode is maintained and cleaned up properly
+    DisposableEffect(Unit) {
+        onDispose {
+            // Keep immersive mode active when leaving playlist mode
+        }
+    }
+    
+    // Re-enable immersive mode when system UI becomes visible
+    LaunchedEffect(Unit) {
+        // Set up a periodic check to ensure immersive mode stays active
+        while (true) {
+            kotlinx.coroutines.delay(2000) // Check every 2 seconds to reduce overhead
+            try {
+                ImmersiveModeUtils.enableStickyImmersiveMode(activity)
+            } catch (e: Exception) {
+                // Log error but continue
+                android.util.Log.e("PlaylistModeScreen", "Error in periodic immersive mode check: ${e.message}")
+            }
+        }
+    }
 
 
     var locationJson by remember { mutableStateOf<JSONObject?>(null) }
@@ -135,7 +174,7 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
     LaunchedEffect(state.isSubscriptionActive, locationJson) {
         if (state.isSubscriptionActive && locationJson != null) {
             Log.d("PlaylistModeScreen", "Starting telemetry with location: $locationJson")
-            startTelemetryDataInsertion(viewModel, context, locationJson.toString())
+            startTelemetryDataInsertion(viewModel, context, locationJson!!.toGsonObject())
         } else if (state.isSubscriptionActive && locationJson == null) {
             Log.d("PlaylistModeScreen", "Device paired but location not available yet, waiting...")
         }
@@ -149,7 +188,7 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
             if (locationJson == null) {
                 Log.d("PlaylistModeScreen", "Location timeout reached, starting telemetry without location")
                 shouldStartTelemetryWithoutLocation = true
-                startTelemetryDataInsertion(viewModel, context, locationJson.toString())
+                startTelemetryDataInsertion(viewModel, context, locationJson!!.toGsonObject())
             }
         }
     }
@@ -161,19 +200,41 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
             viewModel.startPlaylistDownload(context, state.playlistConfig)
         }
     }
+    val deviceId = viewModel.getDeviceId(context)
+    Log.d("PlaylistModeScreen", "Device ID: $deviceId")
     
+    // Subscribe to device changes only once when the screen is displayed
+    LaunchedEffect(deviceId) {
+        if (deviceId.isNotEmpty()) {
+            Log.d("PlaylistModeScreen", "Starting subscription for device: $deviceId")
+            viewModel.subscribeToCheckDevicesForPlaylistUpdate(context, deviceId)
+        } else {
+            Log.w("PlaylistModeScreen", "Device ID is empty, cannot subscribe")
+        }
+    }
     // Debug: Log download state changes
     LaunchedEffect(state.isDownloading, state.downloadCompleted, state.downloadProgress) {
         Log.d("PlaylistModeScreen", "Download state changed - isDownloading: ${state.isDownloading}, completed: ${state.downloadCompleted}, progress: ${state.downloadProgress}")
     }
     
-    Box(modifier = Modifier.fillMaxSize()) {
-        // Background
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black)
-        )
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = {
+                        // Re-enable immersive mode on any touch
+                        try {
+                            ImmersiveModeUtils.enableStickyImmersiveMode(activity)
+                        } catch (e: Exception) {
+                            // Log error but don't crash
+                            android.util.Log.e("PlaylistModeScreen", "Error re-enabling immersive mode on touch: ${e.message}")
+                        }
+                    }
+                )
+            }
+    ) {
         
         // Show download progress if downloading
         if (state.isDownloading) {
@@ -194,6 +255,55 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
             )
         } else {
             Log.d("PlaylistModeScreen", "No player containers available yet")
+            
+            // Debug: Add a test button when no containers are available
+            Column(
+                modifier = Modifier
+                    .fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = "No playlist containers available",
+                    color = Color.White,
+                    style = MaterialTheme.typography.bodyLarge
+                )
+                
+                Spacer(modifier = Modifier.height(16.dp))
+                
+
+                
+                Spacer(modifier = Modifier.height(8.dp))
+                
+                Button(
+                    onClick = { 
+                        Log.d("PlaylistModeScreen", "Checking subscription status")
+                        viewModel.checkSubscriptionStatus(deviceId)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White.copy(alpha = 0.8f),
+                        contentColor = Color.Black
+                    )
+                ) {
+                    Text("Check Status")
+                }
+                
+
+                
+                // Show any errors
+                state.error?.let { error ->
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Error: $error",
+                        color = Color.Red,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                
+
+
+
+            }
         }
         
         // Download progress bar at bottom - only show during active download
@@ -267,7 +377,7 @@ fun DownloadProgressBar(
         modifier = modifier
             .fillMaxWidth()
             .background(Color.Black.copy(alpha = 0.9f))
-            .padding(16.dp)
+            .padding(8.dp)
     ) {
         Column(
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -338,6 +448,40 @@ fun SinglePlayerModeScreen(viewModel: AppViewModel) {
     val scope = rememberCoroutineScope()
     val activity = LocalContext.current as ComponentActivity
     val locationHelper = remember { LocationHelper(activity) }
+    
+    // Enable immersive mode when single player mode is active
+    LaunchedEffect(Unit) {
+        // Add a small delay to ensure activity is fully initialized
+        kotlinx.coroutines.delay(100)
+        try {
+            ImmersiveModeUtils.enableStickyImmersiveMode(activity)
+        } catch (e: Exception) {
+            // Log error but don't crash
+            android.util.Log.e("SinglePlayerModeScreen", "Error enabling immersive mode: ${e.message}")
+        }
+    }
+    
+    // Ensure immersive mode is maintained and cleaned up properly
+    DisposableEffect(Unit) {
+        onDispose {
+            // Keep immersive mode active when leaving single player mode
+        }
+    }
+    
+    // Re-enable immersive mode when system UI becomes visible
+    LaunchedEffect(Unit) {
+        // Set up a periodic check to ensure immersive mode stays active
+        while (true) {
+            kotlinx.coroutines.delay(2000) // Check every 2 seconds to reduce overhead
+            try {
+                ImmersiveModeUtils.enableStickyImmersiveMode(activity)
+            } catch (e: Exception) {
+                // Log error but continue
+                android.util.Log.e("SinglePlayerModeScreen", "Error in periodic immersive mode check: ${e.message}")
+            }
+            if (!state.isSubscriptionActive) break // Stop if not in active state
+        }
+    }
 
 
     var locationJson by remember { mutableStateOf<JSONObject?>(null) }
@@ -388,7 +532,7 @@ fun SinglePlayerModeScreen(viewModel: AppViewModel) {
     LaunchedEffect(state.isSubscriptionActive, locationJson) {
         if (state.isSubscriptionActive && locationJson != null) {
             Log.d("SinglePlayerModeScreen", "Starting telemetry with location: $locationJson")
-            startTelemetryDataInsertion(viewModel, context, locationJson.toString())
+            startTelemetryDataInsertion(viewModel, context, locationJson!!.toGsonObject())
         } else if (state.isSubscriptionActive && locationJson == null) {
             Log.d("SinglePlayerModeScreen", "Device paired but location not available yet, waiting...")
         }
@@ -402,7 +546,7 @@ fun SinglePlayerModeScreen(viewModel: AppViewModel) {
             if (locationJson == null) {
                 Log.d("SinglePlayerModeScreen", "Location timeout reached, starting telemetry without location")
                 shouldStartTelemetryWithoutLocation = true
-                startTelemetryDataInsertion(viewModel, context, locationJson.toString())
+                startTelemetryDataInsertion(viewModel, context, locationJson!!.toGsonObject())
             }
         }
     }
@@ -433,7 +577,7 @@ fun SinglePlayerModeScreen(viewModel: AppViewModel) {
         }
     }
 
-    // Handle lifecycle pause for videos
+/*    // Handle lifecycle pause for videos
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -457,67 +601,39 @@ fun SinglePlayerModeScreen(viewModel: AppViewModel) {
             lifecycleOwner.lifecycle.removeObserver(observer)
             playbackJob?.cancel()
         }
-    }
+    }*/
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black)
-        )
-
-        Column(
-            modifier = Modifier.fillMaxSize()
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .padding(16.dp)
-            ) {
-                when {
-                    state.currentContent != null -> {
-                        ContentPlayer(
-                            content = state.currentContent!!,
-                            onError = { /* Handle error */ },
-                            onBack = { viewModel.goBackToContentSelection() }
-                        )
-                    }
-                    else -> {
-                        ContentSelection(
-                            contentList = state.contentList,
-                            onContentSelected = { content ->
-                                currentIndex = state.contentList.indexOf(content)
-                                playNextItem()
-                            }
-                        )
-                    }
-                }
-            }
-
-            if (state.currentContent != null) {
-                ContentControls(
-                    currentContent = state.currentContent!!,
-                    onPrevious = {
-                        currentIndex =
-                            if (currentIndex - 1 < 0) state.contentList.lastIndex else currentIndex - 1
-                        playNextItem()
-                    },
-                    onNext = {
-                        currentIndex = (currentIndex + 1) % state.contentList.size
-                        playNextItem()
-                    },
-                    onStop = {
-                        viewModel.stopContent()
-                        playbackJob?.cancel()
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = {
+                        // Re-enable immersive mode on any touch
+                        try {
+                            ImmersiveModeUtils.enableStickyImmersiveMode(activity)
+                        } catch (e: Exception) {
+                            // Log error but don't crash
+                            android.util.Log.e("SinglePlayerModeScreen", "Error re-enabling immersive mode on touch: ${e.message}")
+                        }
                     }
                 )
             }
+    ) {
 
-            UserInfoSection(
-                viewModel = viewModel,
-                modifier = Modifier.padding(16.dp)
-            )
+        // Content should fill the entire screen
+        when {
+            state.currentContent != null -> {
+                ContentPlayer(
+                    content = state.currentContent!!,
+                    onError = { /* Handle error */ },
+                    onBack = { viewModel.goBackToContentSelection() }
+                )
+            }
+            else -> {
+                // Empty state - could add a placeholder here if needed
+            }
         }
     }
 }
@@ -526,42 +642,6 @@ fun SinglePlayerModeScreen(viewModel: AppViewModel) {
  * Starts periodic telemetry data insertion every 60 seconds
  * This function runs when a device is successfully paired
  */
-private fun startTelemetryDataInsertion(viewModel: AppViewModel, context: android.content.Context, location: String?) {
-    viewModel.startTelemetryDataInsertion(context, location)
-}
-
-@Preview
-@Composable
-fun PlayerScreenPreview() {
-    val supabaseConfig = SupabaseConfig()
-    val supabaseRepository = SupabaseRepository(supabaseConfig)
-    val authUseCase = AuthUseCase(supabaseRepository)
-    val contentRepository = ContentRepository()
-    val playlistRepository = PlaylistRepository()
-    val viewModel = AppViewModel(authUseCase, contentRepository, playlistRepository)
-    PlayerScreen(viewModel)
-}
-
-@Preview
-@Composable
-fun PlaylistModeScreenPreview() {
-    val supabaseConfig = SupabaseConfig()
-    val supabaseRepository = SupabaseRepository(supabaseConfig)
-    val authUseCase = AuthUseCase(supabaseRepository)
-    val contentRepository = ContentRepository()
-    val playlistRepository = PlaylistRepository()
-    val viewModel = AppViewModel(authUseCase, contentRepository, playlistRepository)
-    PlaylistModeScreen(viewModel)
-}
-
-@Preview
-@Composable
-fun SinglePlayerModeScreenPreview() {
-    val supabaseConfig = SupabaseConfig()
-    val supabaseRepository = SupabaseRepository(supabaseConfig)
-    val authUseCase = AuthUseCase(supabaseRepository)
-    val contentRepository = ContentRepository()
-    val playlistRepository = PlaylistRepository()
-    val viewModel = AppViewModel(authUseCase, contentRepository, playlistRepository)
-    PlaylistModeScreen(viewModel)
+private fun startTelemetryDataInsertion(viewModel: AppViewModel, context: android.content.Context, location: JsonObject?) {
+    viewModel.startTelemetryDataInsertion(context, location!!)
 }

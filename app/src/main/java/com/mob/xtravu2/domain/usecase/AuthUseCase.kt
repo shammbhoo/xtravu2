@@ -2,10 +2,11 @@ package com.mob.xtravu2.domain.usecase
 
 import com.mob.xtravu2.data.model.DeviceTelemetry
 import com.mob.xtravu2.data.model.Devices
+import com.mob.xtravu2.data.model.GenerateDeviceOtp
 import com.mob.xtravu2.data.model.Otp
-import com.mob.xtravu2.data.model.User
+import com.mob.xtravu2.data.model.PlaylistData
 import com.mob.xtravu2.data.repository.SupabaseRepository
-import io.github.jan.supabase.gotrue.user.UserInfo
+import io.github.jan.supabase.realtime.PostgresAction
 import kotlinx.coroutines.flow.Flow
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -14,10 +15,10 @@ import javax.inject.Singleton
 class AuthUseCase @Inject constructor(
     private val supabaseRepository: SupabaseRepository
 ) {
-    suspend fun signIn(email: String?,password: String?): Result<UserInfo?>{
+    suspend fun signIn(email: String?,password: String?):Result<String?>{
         return supabaseRepository.signIn(email,password)
     }
-    suspend fun getDeviceInfo() : Result<Devices?>{
+    suspend fun getDeviceInfo() : Result<GenerateDeviceOtp?>{
         return supabaseRepository.getDevice()
     }
     suspend fun getOtp(deviceId: String) : String?{
@@ -28,5 +29,26 @@ class AuthUseCase @Inject constructor(
     }
     suspend fun insertDeviceTelemetryData(deviceTelemetry: DeviceTelemetry) : Result<DeviceTelemetry>{
         return supabaseRepository.insertDeviceTelemetryData(deviceTelemetry)
+    }
+
+    suspend fun subscribeToCheckDevicesForPlaylistUpdate(deviceId: String): Flow<Devices>{
+        return supabaseRepository.subscribeToCheckDevicesForPlaylistUpdate(deviceId)
+    }
+
+    suspend fun getSubscribePlaylistChangeData(deviceId: String): Flow<PlaylistData>{
+        return supabaseRepository.getSubscribePlaylistChangeData(deviceId)
+    }
+
+
+    suspend fun getPlaylistData(playlist_id: String) : Result<PlaylistData?>{
+        return supabaseRepository.getPlaylistChangeData(playlist_id)
+    }
+    
+    suspend fun testRealtimeConnection(): Boolean {
+        return supabaseRepository.testRealtimeConnection()
+    }
+    
+    suspend fun testSimpleFlow(deviceId: String): Flow<PostgresAction> {
+        return supabaseRepository.testSimpleFlow(deviceId)
     }
 } 

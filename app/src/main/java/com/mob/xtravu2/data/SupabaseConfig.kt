@@ -2,9 +2,12 @@ package com.mob.xtravu2.data
 
 import android.util.Log
 import io.github.jan.supabase.SupabaseClient
+
+
 import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.gotrue.Auth
 import io.github.jan.supabase.gotrue.auth
+
 import io.github.jan.supabase.postgrest.Postgrest
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.rpc
@@ -18,12 +21,12 @@ import javax.inject.Singleton
 
 @Singleton
 class SupabaseConfig @Inject constructor() {
-    
+
     companion object {
         private const val TAG = "SupabaseConfig"
         // TODO: Replace with your actual Supabase project URL and anon key
         private const val SUPABASE_URL = "https://qnychtapequjwndsblki.supabase.co"
-        private const val SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFueWNodGFwZXF1anduZHNibGtpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTQ2MzU0NTcsImV4cCI6MjA3MDIxMTQ1N30.i79ADYEa0NeWr8yd4a2QPibRiRk9-9BWaBJ6eTZQRmE"
+        const val SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFueWNodGFwZXF1anduZHNibGtpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTQ2MzU0NTcsImV4cCI6MjA3MDIxMTQ1N30.i79ADYEa0NeWr8yd4a2QPibRiRk9-9BWaBJ6eTZQRmE"
     }
     
     private val client: SupabaseClient by lazy {

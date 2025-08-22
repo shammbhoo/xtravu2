@@ -7,14 +7,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Lock
 
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -31,9 +29,6 @@ fun SettingsScreenContent(
     onBackClick: () -> Unit = {},
     onPairDeviceClick: () -> Unit = {},
     onChangePasswordClick: () -> Unit = {},
-    onNavigateToPlayer: () -> Unit = {},
-    onTestSubscription: () -> Unit = {},
-    onCheckTableStatus: () -> Unit = {},
     autolaunch: Boolean,
     showProgressBar: Boolean,
     onAutolaunchToggle: () -> Unit = {},
@@ -41,7 +36,6 @@ fun SettingsScreenContent(
     deviceId: String = "",
     deviceOtp: String = "",
     isGeneratingOtp: Boolean = false,
-    isSubscriptionActive: Boolean = false,
     error: String? = null
 ) {
     // 30-second timer effect
@@ -163,7 +157,7 @@ fun SettingsScreenContent(
                         contentAlignment = Alignment.Center
                     ) {
                         if (isGeneratingOtp) {
-                            CircularProgressIndicator(
+                           CircularProgressIndicator(
                                 color = Color.White,
                                 modifier = Modifier.size(24.dp)
                             )
@@ -366,15 +360,16 @@ fun SettingsScreen(viewModel: AppViewModel) {
     // Subscribe to device changes only once when the screen is displayed
     LaunchedEffect(deviceId) {
         if (deviceId.isNotEmpty()) {
-            viewModel.subscribeToDeviceChanges(deviceId)
+            viewModel.subscribeToDeviceChanges(context,deviceId)
         }
     }
+
+
     
     SettingsScreenContent(
         onBackClick = { viewModel.goToOnBoarding() },
         onPairDeviceClick = { /* TODO: Pair device */ },
         onChangePasswordClick = { /* TODO: Change password */ },
-        onNavigateToPlayer = { viewModel.goToPlayerScreen() },
         autolaunch = autolaunch,
         showProgressBar = showProgressBar,
         onAutolaunchToggle = { autolaunch = !autolaunch },
@@ -382,7 +377,6 @@ fun SettingsScreen(viewModel: AppViewModel) {
         deviceId = deviceId,
         deviceOtp = state.deviceOtp,
         isGeneratingOtp = state.isGeneratingOtp,
-        isSubscriptionActive = state.isSubscriptionActive,
         error = state.error, // Pass the error state
     )
 }
@@ -399,12 +393,8 @@ fun SettingsScreenPreview() {
             showProgressBar = showProgressBar,
             onAutolaunchToggle = { autolaunch = !autolaunch },
             onShowProgressBarToggle = { showProgressBar = !showProgressBar },
-            onNavigateToPlayer = {},
-            onTestSubscription = {},
-            onCheckTableStatus = {},
             deviceOtp = "xxxxxx",
             isGeneratingOtp = false,
-            isSubscriptionActive = true,
             error = null
         )
     }

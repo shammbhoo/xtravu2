@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -28,7 +29,7 @@ fun ActivationScreen(viewModel: AppViewModel) {
     var confirmPassword by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var showConfirmPassword by remember { mutableStateOf(false) }
-
+    val context= LocalContext.current
     LaunchedEffect(state.error) {
         if (state.error != null) {
             // You can show a snackbar here if needed
@@ -115,7 +116,7 @@ fun ActivationScreen(viewModel: AppViewModel) {
                         viewModel.signUp(email, password)
                     }
                 } else {
-                    viewModel.signIn(email, password)
+                    viewModel.signIn(context,email, password)
                 }
             },
             modifier = Modifier.fillMaxWidth(),

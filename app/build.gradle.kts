@@ -40,7 +40,7 @@ android {
         compose = true
     }
     composeOptions {
-        kotlinCompilerExtensionVersion = "1.5.1"
+        kotlinCompilerExtensionVersion = "1.5.8"
     }
 }
 
@@ -96,6 +96,7 @@ dependencies {
     // ✅ Gson for JSON serialization
     implementation("com.google.code.gson:gson:2.10.1")
     
-    // ✅ Google Play Services Location
+
+     // ✅ Google Play Services Location
     implementation("com.google.android.gms:play-services-location:21.0.1")
 }

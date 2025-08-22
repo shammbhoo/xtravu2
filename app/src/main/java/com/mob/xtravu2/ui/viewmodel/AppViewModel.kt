@@ -3,19 +3,23 @@ package com.mob.xtravu2.ui.viewmodel
 import android.app.Activity
 import android.content.Context
 import android.provider.Settings
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.google.gson.Gson
+import com.mob.xtravu2.XtravuApplication
 import com.mob.xtravu2.data.model.Content
 import com.mob.xtravu2.data.model.DeviceTelemetry
+import com.mob.xtravu2.data.model.Devices
 import com.mob.xtravu2.data.model.PlaylistConfig
 import com.mob.xtravu2.data.repository.ContentRepository
 import com.mob.xtravu2.data.repository.PlaylistRepository
 import com.mob.xtravu2.domain.usecase.AuthUseCase
 import com.mob.xtravu2.ui.model.AppState
+import com.mob.xtravu2.ui.model.Constants.ACCESS_TOKEN
 import com.mob.xtravu2.ui.model.Screen
 import com.mob.xtravu2.utils.DeviceInfoUtils
 import com.mob.xtravu2.utils.FileDownloadManager
-import com.mob.xtravu2.utils.LocationHelper
 import com.mob.xtravu2.utils.SharedPreferencesManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.delay
@@ -23,10 +27,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import org.json.JSONObject
+import kotlinx.serialization.json.JsonObject
+
 import java.io.File
 import java.net.URL
 import javax.inject.Inject
+
+import org.json.JSONObject
+import kotlin.fold
 
 @HiltViewModel
 class AppViewModel @Inject constructor(
@@ -115,7 +123,7 @@ class AppViewModel @Inject constructor(
         }
     }
 
-    fun subscribeToDeviceChanges(deviceId: String){
+    fun subscribeToDeviceChanges(context: Context,deviceId: String){
         viewModelScope.launch{
             try {
                 println("Starting subscription to device changes for: $deviceId")
@@ -138,9 +146,28 @@ class AppViewModel @Inject constructor(
                     if (updatedDevice.is_pair) {
                         // Device is paired, you can navigate or show success state
                         println("Device paired successfully!")
-                        // Don't auto-navigate, let user decide
-                        signIn(updatedDevice.device_email,updatedDevice.device_password)
-                        goToPlayerScreen()
+                        println("Device email: '${updatedDevice.device_email}'")
+                        println("Device password: '${updatedDevice.device_password}'")
+                        println("Email length: ${updatedDevice.device_email?.length}")
+                        println("Password length: ${updatedDevice.device_password?.length}")
+                        println("Email is blank: ${updatedDevice.device_email.isNullOrBlank()}")
+                        println("Password is blank: ${updatedDevice.device_password.isNullOrBlank()}")
+                        
+                        // Validate credentials before attempting sign in
+                        if (!updatedDevice.device_email.isNullOrBlank() && !updatedDevice.device_password.isNullOrBlank()) {
+                            // Trim whitespace from credentials
+                            val trimmedEmail = updatedDevice.device_email.replace(Regex("^\"|\"$"), "")
+                            val trimmedPassword = updatedDevice.device_password.replace(Regex("^\"|\"$"), "")
+
+                            println("Trimmed email: $trimmedEmail")
+                            println("Trimmed password: $trimmedPassword")
+                            
+                            signIn(context,trimmedEmail, trimmedPassword)
+                            goToPlayerScreen()
+                        } else {
+                            println("Error: Device credentials are null or empty")
+                            _uiState.update { it.copy(error = "Device credentials not available") }
+                        }
                     } else {
                         // Device is unpaired, stop telemetry
                         println("Device unpaired, stopping telemetry")
@@ -156,15 +183,108 @@ class AppViewModel @Inject constructor(
             }
         }
     }
+
+    fun subscribeToCheckDevicesForPlaylistUpdate(context: Context, deviceId: String) {
+        viewModelScope.launch {
+            try {
+                println("Starting subscription to playlist changes for: $deviceId")
+                Log.d("AppViewModel", "Starting subscription to playlist changes for: $deviceId")
+
+                // Use the alternative subscription method that listens to all changes
+                Log.d("AppViewModel", "About to collect from subscription flow...")
+                authUseCase.subscribeToCheckDevicesForPlaylistUpdate(deviceId).collect { updatedDevice ->
+                    println("Received playlist update: $updatedDevice")
+                    Log.d("AppViewModel", "COLLECT: Received playlist update: $updatedDevice")
+
+                    // Filter for our specific device in the app layer
+                    _uiState.update { it.copy(
+                        playlistId = updatedDevice.playlist_id?.toString() ?: "",
+                        playlist_update_timestamp = updatedDevice.playlist_update_timestamp?.toString() ?: ""
+                        // You can add more device-related state updates here
+                    ) }
+
+                    // Check if device is paired and navigate accordingly
+                    if (updatedDevice.pair) {
+                        Log.d("AppViewModel", "COLLECT: Device is paired, playlist_id: ${updatedDevice.playlist_id}")
+                        updatedDevice.playlist_id?.let { playlistId ->
+                            if (playlistId.isNotEmpty()) {
+                                Log.d("AppViewModel", "COLLECT: Getting playlist data for: $playlistId")
+                                getPlaylistData(context,playlistId)
+                            } else {
+                                Log.w("AppViewModel", "COLLECT: playlist_id is empty")
+                            }
+                        } ?: run {
+                            Log.w("AppViewModel", "COLLECT: playlist_id is null")
+                        }
+                    } else {
+                        Log.d("AppViewModel", "COLLECT: Device is not paired")
+                    }
+                }
+                Log.d("AppViewModel", "COLLECT: Flow collection completed (this shouldn't happen unless flow ends)")
+            } catch (e: Exception) {
+                println("Error subscribing to playlist changes: ${e.message}")
+                Log.e("AppViewModel", "Error subscribing to playlist changes: ${e.message}", e)
+                e.printStackTrace()
+                // Set subscription as inactive on error
+                _uiState.update { it.copy(isSubscriptionActive = false) }
+                // Handle subscription error
+            }
+        }
+    }
+
+    fun getPlaylistData(context: Context,playlist_id: String) {
+        viewModelScope.launch {
+            try {
+                Log.d("AppViewModel", "Getting playlist data for ID: $playlist_id")
+                val result = authUseCase.getPlaylistData(playlist_id)
+                
+                result.fold(
+                    onSuccess = { playlist ->
+                        if (playlist != null) {
+                            Log.d("AppViewModel", "Playlist data received: $playlist")
+                            println("playlist data::$playlist")
+                            // Convert record map -> JSON string
+                            val gson = Gson()
+                            // Deserialize into Devices class
+                            val playlistConfig = gson.fromJson(playlist.playlist_content.toString(), PlaylistConfig::class.java)
+                            // Update UI state with playlist data
+                            _uiState.update { it.copy(
+                                playlistConfig = playlistConfig,
+                                playerContainers = playlistConfig?.playlist ?: emptyList(),
+                                isPlaylistMode = true
+                            )
+                           }
+                        } else {
+                            Log.w("AppViewModel", "Playlist data is null for ID: $playlist_id")
+                        }
+                    },
+                    onFailure = { exception ->
+                        Log.e("AppViewModel", "Failed to get playlist data: ${exception.message}", exception)
+                        println("Error getting playlist data: ${exception.message}")
+                    }
+                )
+            } catch (e: Exception) {
+                Log.e("AppViewModel", "Exception in getPlaylistData: ${e.message}", e)
+                e.printStackTrace()
+            }
+        }
+    }
     
     // Method to check if subscription is working
     fun checkSubscriptionStatus(deviceId: String) {
         viewModelScope.launch {
             try {
                 println("Checking subscription status for device: $deviceId")
+                Log.d("AppViewModel", "Checking subscription status for device: $deviceId")
+                
+                // Check if we have an active subscription
+                val isActive = _uiState.value.isSubscriptionActive
+                Log.d("AppViewModel", "Subscription active: $isActive")
+                
                 // You can add logic here to verify the subscription is active
             } catch (e: Exception) {
                 println("Error checking subscription status: ${e.message}")
+                Log.e("AppViewModel", "Error checking subscription status: ${e.message}", e)
             }
         }
     }
@@ -174,21 +294,114 @@ class AppViewModel @Inject constructor(
     private fun showSplashThenNavigate() {
         viewModelScope.launch {
             delay(3000)
-            _uiState.update { it.copy(screen = Screen.OnBoarding) }
-          /*  if (authUseCase.isUserAuthenticated()) {
-                _uiState.update { it.copy(screen = Screen.Player) }
-            } else {
-                _uiState.update { it.copy(screen = Screen.Activation) }
-            }*/
+            // After splash delay, always go to OnBoarding first
+            // The actual auth check will happen when context is available
+            println("Splash screen completed, navigating to OnBoarding")
+             checkExistingAuthAndNavigate(XtravuApplication.context)
         }
     }
-
-    fun signIn(email: String?, password: String?) {
+    
+    /**
+     * Checks if user has an existing access token and navigates accordingly
+     * This method should be called from the UI layer when context is available
+     */
+    fun checkExistingAuthAndNavigate(context: Context) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true) }
+            try {
+                val hasToken = sharedPreferencesManager?.hasStringData(context, ACCESS_TOKEN) ?: false
+                
+                if (hasToken) {
+                    // User is already authenticated, go to Player screen
+                    println("Existing access token found, navigating to Player screen")
+                    _uiState.update { it.copy(
+                        screen = Screen.Player,
+                        isAuthenticated = true
+                    ) }
+                } else {
+                    // No token found, go to OnBoarding screen
+                    println("No access token found, navigating to OnBoarding screen")
+                    _uiState.update { it.copy(screen = Screen.OnBoarding) }
+                }
+            } catch (e: Exception) {
+                println("Error checking existing auth: ${e.message}")
+                // Fallback to OnBoarding screen
+                _uiState.update { it.copy(screen = Screen.OnBoarding) }
+            }
+        }
+    }
+    
 
-            val result = authUseCase.signIn(email, password)
-            println("result::$result")
+    /**
+     * Checks if user is currently authenticated
+     * Returns true if access token exists, false otherwise
+     */
+    fun isUserAuthenticated(context: Context): Boolean {
+        return sharedPreferencesManager?.hasStringData(context, ACCESS_TOKEN) ?: false
+    }
+
+    fun signIn(context:Context,email: String?, password: String?) {
+        viewModelScope.launch {
+            // Validate input parameters
+            if (email.isNullOrBlank() || password.isNullOrBlank()) {
+                println("SignIn validation failed - Email: '$email', Password: '$password'")
+                _uiState.update { it.copy(
+                    isLoading = false,
+                    error = "Email and password cannot be empty"
+                ) }
+                return@launch
+            }
+            
+            println("Attempting sign in with:")
+            println("  Email: '$email' (length: ${email.length})")
+            println("  Password: '$password' (length: ${password.length})")
+
+            _uiState.update { it.copy(isLoading = true, error = null) }
+
+            try {
+                // Use the existing AuthUseCase for sign in
+                val result = authUseCase.signIn(email, password)
+
+
+                println("Sign in result token: $result")
+                if (result.isSuccess) {
+                    val token = result.getOrNull()
+                    if (token != null) {
+                        // Save token to SharedPreferences
+                        sharedPreferencesManager!!.saveStringData(context, ACCESS_TOKEN, token.toString())
+                        println("Token saved successfully: $token")
+                        
+                        // Update UI state and navigate to Player screen
+                        _uiState.update { it.copy(
+                            isLoading = false,
+                            isAuthenticated = true,
+                            screen = Screen.Player
+                        ) }
+                        println("User authenticated successfully, navigating to Player screen")
+                    } else {
+                        println("Token is null, authentication failed")
+                        _uiState.update { it.copy(
+                            isLoading = false,
+                            error = "Authentication failed: No token received"
+                        ) }
+                    }
+                } else {
+                    val error = result.exceptionOrNull()
+                    println("Authentication error: $error")
+                    _uiState.update { it.copy(
+                        isLoading = false,
+                        error = "Authentication failed: ${error?.message ?: "Unknown error"}"
+                    ) }
+                }
+                
+            } catch (e: Exception) {
+                println("Sign in error: ${e.message}")
+                println("Error type: ${e.javaClass.simpleName}")
+                e.printStackTrace()
+                _uiState.update { it.copy(
+                    isLoading = false,
+                    error = "Sign in failed: ${e.message}"
+                ) }
+            }
         }
     }
 
@@ -216,20 +429,27 @@ class AppViewModel @Inject constructor(
 //        }
     }
 
-    fun signOut() {
-     /*   viewModelScope.launch {
-            val result = authUseCase.signOut()
-            result.fold(
-                onSuccess = {
-                    _uiState.update { AppState(screen = Screen.Activation) }
-                },
-                onFailure = { exception ->
-                    _uiState.update { it.copy(
-                        error = exception.message ?: "Sign out failed"
-                    ) }
-                }
-            )
-        }*/
+    fun signOut(context: Context) {
+        viewModelScope.launch {
+            try {
+                // Clear the access token from SharedPreferences
+                sharedPreferencesManager?.clearStringData(context, ACCESS_TOKEN)
+                
+                // Update UI state and navigate to OnBoarding
+                _uiState.update { it.copy(
+                    isAuthenticated = false,
+                    screen = Screen.OnBoarding,
+                    error = null
+                ) }
+                
+                println("User signed out successfully, access token cleared")
+            } catch (e: Exception) {
+                println("Error during sign out: ${e.message}")
+                _uiState.update { it.copy(
+                    error = "Sign out failed: ${e.message}"
+                ) }
+            }
+        }
     }
 
     fun activateDevice() {
@@ -252,8 +472,8 @@ class AppViewModel @Inject constructor(
         _uiState.update { it.copy(serverUrl = url, refreshInterval = interval, screen = Screen.Player) }
     }
 
-    fun logout() {
-        signOut()
+    fun logout(context: Context) {
+        signOut(context)
     }
 
     fun clearError() {
@@ -341,22 +561,6 @@ class AppViewModel @Inject constructor(
                     return@launch
                 }
             }
-            
-            // Load from repository and start download process
-            playlistRepository.getPlaylistConfig().collect { config ->
-                _uiState.update { it.copy(
-                    playlistConfig = config,
-                    playerContainers = config.playlist,
-                    isPlaylistMode = true
-                ) }
-                
-                // Start download process only if we have the required dependencies
-                if (sharedPreferencesManager != null && fileDownloadManager != null) {
-                    // Note: We can't start download here without context
-                    // The download will be started when PlaylistModeScreen is displayed
-                }
-            }
-
 
         }
     }
@@ -497,31 +701,14 @@ class AppViewModel @Inject constructor(
         }
     }
 
-    fun loadPlaylistFromJson(jsonString: String) {
-        viewModelScope.launch {
-            val config = playlistRepository.loadPlaylistFromJson(jsonString)
-            config?.let {
-                _uiState.update { state ->
-                    state.copy(
-                        playlistConfig = it,
-                        playerContainers = it.playlist,
-                        isPlaylistMode = true
-                    )
-                }
-            }
-        }
-    }
 
-    fun togglePlaylistMode() {
-        _uiState.update { it.copy(isPlaylistMode = !it.isPlaylistMode) }
-    }
 
     /**
      * Starts periodic telemetry data insertion every 60 seconds
      * This method collects device storage, memory, and timestamp data
      * and sends it to Supabase via the AuthUseCase
      */
-    fun startTelemetryDataInsertion(context: Context, location: String?) {
+    fun startTelemetryDataInsertion(context: Context, location: JsonObject) {
         // Prevent duplicate telemetry starts
         if (isTelemetryRunning) {
             println("Telemetry is already running, skipping duplicate start")
@@ -554,8 +741,8 @@ class AppViewModel @Inject constructor(
                         last_connected = currentTimestamp,
                         memory = availableMemory,
                         storage = availableStorage,
-                        location = location ?: "Location not available", // Use descriptive fallback if location is null
-                        screen_resolution = screenResulution.toString()
+                        location = location, // Use descriptive fallback if location is null
+                        screen_resolution = screenResulution
                     )
                     
                     println("Sending telemetry data to Supabase: $telemetryData")
