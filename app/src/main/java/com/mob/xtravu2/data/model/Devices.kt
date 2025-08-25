@@ -18,7 +18,7 @@ data class Devices(
     val playlist_id: String? = null,
     val playlist_update_timestamp: String? = null,
     val preview: String? = null,
-    val schedule_state: String? = null,
+    val schedule_state: List<ScheduleState>? = null,
     val schedule_update_timestamp: String? = null,
     val screen_resolution: ScreenResolution? = null,
     val sno: Int,
@@ -32,4 +32,10 @@ data class ScreenResolution(
     val height: Int,
     val width: Int
 )
-
+@SuppressLint("UnsafeOptInUsageError")
+@Serializable
+data class ScheduleState(
+    val priority_order: Int,
+    val schedule_id: String? = null,
+    val schedule_name: String? = null,
+)

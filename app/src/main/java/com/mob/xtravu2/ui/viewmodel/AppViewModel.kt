@@ -10,6 +10,7 @@ import com.google.gson.Gson
 import com.mob.xtravu2.XtravuApplication
 import com.mob.xtravu2.data.model.Content
 import com.mob.xtravu2.data.model.DeviceTelemetry
+import com.mob.xtravu2.data.model.Devices
 import com.mob.xtravu2.data.model.PlaylistConfig
 import com.mob.xtravu2.data.model.PlaylistItem
 import com.mob.xtravu2.data.model.PlayerContainer
@@ -237,22 +238,25 @@ class AppViewModel @Inject constructor(
     }
 
     fun subscribeToCheckDevicesForPlaylistUpdate(context: Context, deviceId: String) {
+        // Cancel any existing subscription first
         viewModelScope.launch {
             try {
                 println("Starting subscription to playlist changes for: $deviceId")
                 Log.d("AppViewModel", "Starting subscription to playlist changes for: $deviceId")
 
-                // Use the alternative subscription method that listens to all changes
+                // Set subscription as active
+                _uiState.update { it.copy(isSubscriptionActive = true) }
+
+                // Use the subscription method that listens to device changes
                 Log.d("AppViewModel", "About to collect from subscription flow...")
                 authUseCase.subscribeToCheckDevicesForPlaylistUpdate(deviceId).collect { updatedDevice ->
                     println("Received playlist update: $updatedDevice")
                     Log.d("AppViewModel", "COLLECT: Received playlist update: $updatedDevice")
 
-                    // Filter for our specific device in the app layer
+                    // Update UI state with device information
                     _uiState.update { it.copy(
                         playlistId = updatedDevice.playlist_id?.toString() ?: "",
                         playlist_update_timestamp = updatedDevice.playlist_update_timestamp?.toString() ?: ""
-                        // You can add more device-related state updates here
                     ) }
 
                     // Check if device is paired and navigate accordingly
@@ -290,35 +294,70 @@ class AppViewModel @Inject constructor(
                     } else {
                         Log.d("AppViewModel", "COLLECT: Device is not paired")
                         // Device is unpaired, clear current playlist and switch to single player mode
-                     /*   _uiState.update { it.copy(
-                            isSubscriptionActive = false,
-                            isPlaylistMode = false,
-                            playlistConfig = null,
-                            playerContainers = emptyList(),
-                            downloadCompleted = false,
-                            isDownloading = false,
-                            downloadProgress = null
-                        ) }*/
-                        
-                        // Clear any stored playlist data and timestamp
-                       // sharedPreferencesManager?.clearPlaylistData(context)
-                      //  clearPlaylistTimestamp(context)
-                        
-                        // Update screen mode automatically
-                      //  updateScreenMode()
-                        
                         Log.d("AppViewModel", "COLLECT: Switched to single player mode after device unpaired")
                     }
                 }
+                
                 Log.d("AppViewModel", "COLLECT: Flow collection completed (this shouldn't happen unless flow ends)")
+                
             } catch (e: Exception) {
                 println("Error subscribing to playlist changes: ${e.message}")
                 Log.e("AppViewModel", "Error subscribing to playlist changes: ${e.message}", e)
                 e.printStackTrace()
+                
                 // Set subscription as inactive on error
                 _uiState.update { it.copy(isSubscriptionActive = false) }
-                // Handle subscription error
+                
+                // Log specific error details for debugging
+                when (e) {
+                    is java.net.SocketTimeoutException -> Log.e("AppViewModel", "Network timeout error")
+                    is java.net.UnknownHostException -> Log.e("AppViewModel", "Network connection error")
+                    is io.github.jan.supabase.exceptions.RestException -> Log.e("AppViewModel", "Supabase REST API error: ${e.message}")
+                    else -> Log.e("AppViewModel", "Unknown error type: ${e.javaClass.simpleName}")
+                }
+                
+                // Attempt to reconnect after a delay
+                delay(5000) // Wait 5 seconds before retrying
+                Log.d("AppViewModel", "Attempting to reconnect to subscription...")
+                subscribeToCheckDevicesForPlaylistUpdate(context, deviceId)
             }
+        }
+    }
+    
+
+    fun getDeviceTableData(context:Context,deviceId: String){
+        viewModelScope.launch{
+          /*  try {
+                val result=authUseCase.getDeviceTableData(deviceId)
+                result.fold(
+                    onSuccess = {
+                        deviceData->
+                        if (deviceData!=null){
+                            println("Device data::$deviceData")
+                            try {
+                             val playlist=   sharedPreferencesManager!!.getPlaylistConfig(context)
+                                if (deviceData.pair && deviceData.playlist_id!=null && playlist==null){
+                                    getPlaylistData(context,deviceData.playlist_id)
+                                }
+                                else{
+
+                                }
+                            }
+                            catch (e: Exception){
+                                e.printStackTrace()
+                                println("111Error getting device data: ${e.message}")
+                            }
+                        }
+                    }, onFailure = {
+                            exception->
+                        exception.printStackTrace()
+                        println("Error getting device data: ${exception.message}")
+                    }
+                )
+            }
+            catch (e: Exception){
+                e.printStackTrace()
+            }*/
         }
     }
 
@@ -999,7 +1038,23 @@ class AppViewModel @Inject constructor(
             startPlaylistDownload(context, config)
         }
     }
+    fun clearDownloadedDataStatus(context: Context) {
 
+        viewModelScope.launch {
+            try {
+
+                _uiState.update { it.copy(
+                    downloadCompleted = false,
+                    downloadProgress = null,
+                    isDownloading = false
+                ) }
+
+
+            } catch (e: Exception) {
+                _uiState.update { it.copy(error = "Error clearing data: ${e.message}") }
+            }
+        }
+    }
     fun clearDownloadedData(context: Context) {
         if (fileDownloadManager == null || sharedPreferencesManager == null) return
         
@@ -1191,7 +1246,7 @@ class AppViewModel @Inject constructor(
                         orientation = itemObj.optString("orientation", ""),
                         deviceId = itemObj.optString("deviceId", ""),
                         lastModified = itemObj.optString("lastModified", ""),
-                        id = itemObj.optInt("id", 0)
+                        priority_order = itemObj.optInt("priority_order", 0)
                     )
                     items.add(item)
                 }

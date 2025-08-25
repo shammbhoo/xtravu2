@@ -22,33 +22,38 @@ package com.mob.xtravu2.ui.view
  * Call hideSettingsButtonOnActionBarHidden() to manually hide the settings button
  */
 
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.util.Log
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.border
-import androidx.compose.ui.zIndex
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.*
-import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Text
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.runtime.*
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -58,41 +63,25 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.Alignment
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.input.pointer.pointerInput
-
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import com.mob.xtravu2.data.SupabaseConfig
-import com.mob.xtravu2.data.model.ContentType
-import com.mob.xtravu2.data.model.DeviceTelemetry
-import com.mob.xtravu2.data.repository.PlaylistRepository
-import com.mob.xtravu2.data.repository.SupabaseRepository
-import com.mob.xtravu2.domain.usecase.AuthUseCase
+import androidx.compose.ui.zIndex
+import com.mob.xtravu2.MainActivity
 import com.mob.xtravu2.ui.viewmodel.AppViewModel
-import com.mob.xtravu2.utils.DeviceInfoUtils
+import com.mob.xtravu2.utils.DeviceInfoUtils.toGsonObject
 import com.mob.xtravu2.utils.FileDownloadManager
+import com.mob.xtravu2.utils.ImmersiveModeUtils
 import com.mob.xtravu2.utils.LocationHelper
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import org.json.JSONObject
-import android.util.Log
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import android.Manifest
-import androidx.lifecycle.viewModelScope
-
-import com.mob.xtravu2.utils.DeviceInfoUtils.toGsonObject
-import com.mob.xtravu2.utils.ImmersiveModeUtils
 import kotlinx.serialization.json.JsonObject
+import org.json.JSONObject
 
 @Composable
 fun PlayerScreen(viewModel: AppViewModel) {
@@ -102,7 +91,8 @@ fun PlayerScreen(viewModel: AppViewModel) {
     if (state.isPlaylistMode && state.playerContainers.isNotEmpty()) {
         PlaylistModeScreen(viewModel = viewModel)
     } else {
-        SinglePlayerModeScreen(viewModel = viewModel)
+       // SinglePlayerModeScreen(viewModel = viewModel)
+        PlaylistModeScreen(viewModel = viewModel)
     }
 }
 
@@ -133,23 +123,7 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
         }
         Log.d("PlaylistModeScreen", "Settings button shown, will hide in 20 seconds")
     }
-    
-    // Function to show settings button when action bar becomes visible
-    fun showSettingsButtonOnActionBarVisible() {
-        Log.d("PlaylistModeScreen", "Action bar visible, showing settings button")
-        // Only show if not already visible to prevent timer reset
-        if (!showSettingsButton) {
-            showSettingsButtonTemporarily()
-        }
-    }
-    
-    // Function to hide settings button when action bar becomes hidden
-    fun hideSettingsButtonOnActionBarHidden() {
-        Log.d("PlaylistModeScreen", "Action bar hidden, hiding settings button")
-        showSettingsButton = false
-        settingsButtonTimeoutJob?.cancel()
-    }
-    
+
     // Listen to remote navigation events from AppViewModel
     val remoteNavigationTriggered = viewModel.remoteNavigationTriggered.collectAsState().value
     
@@ -284,8 +258,14 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
             delay(10000)
             if (locationJson == null) {
                 Log.d("PlaylistModeScreen", "Location timeout reached, starting telemetry without location")
-                shouldStartTelemetryWithoutLocation = true
-                startTelemetryDataInsertion(viewModel, context, locationJson!!.toGsonObject())
+                try {
+                    shouldStartTelemetryWithoutLocation = true
+                    startTelemetryDataInsertion(viewModel, context, locationJson!!.toGsonObject())
+                }
+                catch (e: Exception){
+                    e.printStackTrace()
+                }
+
             }
         }
     }
@@ -304,14 +284,46 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
     LaunchedEffect(deviceId) {
         if (deviceId.isNotEmpty()) {
             Log.d("PlaylistModeScreen", "Starting subscription for device: $deviceId")
-            viewModel.subscribeToCheckDevicesForPlaylistUpdate(context, deviceId)
+            // Add a longer delay to ensure the screen and realtime connection are fully initialized
+            delay(1000)
+            try {
+                Log.d("PlaylistModeScreen", "Attempting to start subscription...")
+                viewModel.subscribeToCheckDevicesForPlaylistUpdate(context, deviceId)
+                Log.d("PlaylistModeScreen", "Subscription started successfully")
+            } catch (e: Exception) {
+                Log.e("PlaylistModeScreen", "Failed to start subscription: ${e.message}", e)
+                // Retry after a longer delay
+                delay(3000)
+                try {
+                    Log.d("PlaylistModeScreen", "Retrying subscription...")
+                    viewModel.subscribeToCheckDevicesForPlaylistUpdate(context, deviceId)
+                    Log.d("PlaylistModeScreen", "Retry successful")
+                } catch (retryException: Exception) {
+                    Log.e("PlaylistModeScreen", "Retry failed: ${retryException.message}", retryException)
+                }
+            }
         } else {
             Log.w("PlaylistModeScreen", "Device ID is empty, cannot subscribe")
+        }
+    }
+    LaunchedEffect(deviceId) {
+        if (deviceId.isNotEmpty()) {
+            Log.d("SinglePlayerModeScreen", "Starting subscription for device: $deviceId")
+            viewModel.getDeviceTableData(context, deviceId)
+        } else {
+            Log.w("SinglePlayerModeScreen", "Device ID is empty, cannot subscribe")
         }
     }
     // Debug: Log download state changes
     LaunchedEffect(state.isDownloading, state.downloadCompleted, state.downloadProgress) {
         Log.d("PlaylistModeScreen", "Download state changed - isDownloading: ${state.isDownloading}, completed: ${state.downloadCompleted}, progress: ${state.downloadProgress}")
+        if (state.downloadCompleted){
+        /*    viewModel.clearDownloadedDataStatus(context)
+            context.startActivity(Intent(context, MainActivity::class.java))
+            activity.finish()*/
+
+        }
+
     }
     
     Box(
@@ -717,23 +729,7 @@ fun SinglePlayerModeScreen(viewModel: AppViewModel) {
         }
         Log.d("SinglePlayerModeScreen", "Settings button shown, will hide in 20 seconds")
     }
-    
-    // Function to show settings button when action bar becomes visible
-    fun showSettingsButtonOnActionBarVisible() {
-        Log.d("SinglePlayerModeScreen", "Action bar visible, showing settings button")
-        // Only show if not already visible to prevent timer reset
-        if (!showSettingsButton) {
-            showSettingsButtonTemporarily()
-        }
-    }
-    
-    // Function to hide settings button when action bar becomes hidden
-    fun hideSettingsButtonOnActionBarHidden() {
-        Log.d("SinglePlayerModeScreen", "Action bar hidden, hiding settings button")
-        showSettingsButton = false
-        settingsButtonTimeoutJob?.cancel()
-    }
-    
+
     // Listen to remote navigation events from AppViewModel
     val remoteNavigationTriggered = viewModel.remoteNavigationTriggered.collectAsState().value
     
@@ -876,7 +872,33 @@ fun SinglePlayerModeScreen(viewModel: AppViewModel) {
     LaunchedEffect(deviceId) {
         if (deviceId.isNotEmpty()) {
             Log.d("SinglePlayerModeScreen", "Starting subscription for device: $deviceId")
-            viewModel.subscribeToCheckDevicesForPlaylistUpdate(context, deviceId)
+            // Add a longer delay to ensure the screen and realtime connection are fully initialized
+            delay(1000)
+            try {
+                Log.d("SinglePlayerModeScreen", "Attempting to start subscription...")
+                viewModel.subscribeToCheckDevicesForPlaylistUpdate(context, deviceId)
+                Log.d("SinglePlayerModeScreen", "Subscription started successfully")
+            } catch (e: Exception) {
+                Log.e("SinglePlayerModeScreen", "Failed to start subscription: ${e.message}", e)
+                // Retry after a longer delay
+                delay(3000)
+                try {
+                    Log.d("SinglePlayerModeScreen", "Retrying subscription...")
+                    viewModel.subscribeToCheckDevicesForPlaylistUpdate(context, deviceId)
+                    Log.d("SinglePlayerModeScreen", "Retry successful")
+                } catch (retryException: Exception) {
+                    Log.e("SinglePlayerModeScreen", "Retry failed: ${retryException.message}", retryException)
+                }
+            }
+        } else {
+            Log.w("SinglePlayerModeScreen", "Device ID is empty, cannot subscribe")
+        }
+    }
+    // Subscribe to device changes only once when the screen is displayed
+    LaunchedEffect(deviceId) {
+        if (deviceId.isNotEmpty()) {
+            Log.d("SinglePlayerModeScreen", "Starting subscription for device: $deviceId")
+            viewModel.getDeviceTableData(context, deviceId)
         } else {
             Log.w("SinglePlayerModeScreen", "Device ID is empty, cannot subscribe")
         }

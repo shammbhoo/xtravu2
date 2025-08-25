@@ -87,7 +87,7 @@ data class PlaylistItem(
     val orientation: String,
     val deviceId: String,
     val lastModified: String,
-    val id: Int
+    val priority_order: Int
 )
 
 enum class PlaylistItemType {

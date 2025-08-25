@@ -193,9 +193,9 @@ fun SettingsScreenContent(
                         }
                     }
                     
-/*
-                    Spacer(modifier = Modifier.height(8.dp))
-*/
+                /*
+                                    Spacer(modifier = Modifier.height(8.dp))
+                */
 
                   /*  // QR format explanation
                     Text(

@@ -13,9 +13,12 @@ import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.rpc
 import io.github.jan.supabase.realtime.Realtime
 import io.github.jan.supabase.realtime.realtime
+import io.github.jan.supabase.realtime.channel
+
 import io.github.jan.supabase.storage.Storage
 import io.github.jan.supabase.storage.storage
 import io.ktor.client.engine.okhttp.OkHttp
+import kotlinx.coroutines.delay
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -56,4 +59,89 @@ class SupabaseConfig @Inject constructor() {
     val database get() = client.postgrest
     val realtime get() = client.realtime
     val storage get() = client.storage
+    
+    // Track connection state
+    private var isRealtimeConnected = false
+    private var connectionAttempts = 0
+    private val maxConnectionAttempts = 3
+    
+    // Helper method to check realtime connection status
+    fun isRealtimeConnected(): Boolean {
+        return isRealtimeConnected
+    }
+    
+    // Helper method to ensure realtime connection with retry logic
+    suspend fun ensureRealtimeConnection() {
+        if (isRealtimeConnected) {
+            Log.d(TAG, "Realtime connection already established")
+            return
+        }
+        
+        connectionAttempts = 0
+        while (connectionAttempts < maxConnectionAttempts) {
+            try {
+                Log.d(TAG, "Connection attempt ${connectionAttempts + 1} for realtime")
+                realtime.connect()
+                
+                // Wait for connection to stabilize
+                kotlinx.coroutines.delay(1000)
+                
+                // Test connection by creating a simple channel
+                val testChannel = realtime.channel("test_connection")
+                testChannel.subscribe(blockUntilSubscribed = true)
+                testChannel.unsubscribe()
+                
+                isRealtimeConnected = true
+                Log.d(TAG, "Realtime connection established successfully on attempt ${connectionAttempts + 1}")
+                return
+                
+            } catch (e: Exception) {
+                connectionAttempts++
+                Log.w(TAG, "Connection attempt ${connectionAttempts} failed: ${e.message}")
+                
+                if (connectionAttempts >= maxConnectionAttempts) {
+                    Log.e(TAG, "Failed to establish realtime connection after $maxConnectionAttempts attempts")
+                    throw e
+                }
+                
+                // Wait before retry with exponential backoff
+                val delayMs = 2000L * connectionAttempts
+                Log.d(TAG, "Retrying connection in ${delayMs}ms...")
+                kotlinx.coroutines.delay(delayMs)
+            }
+        }
+    }
+    
+    // Wait for connection to be established
+    suspend fun waitForConnection(timeoutMs: Long = 10000): Boolean {
+        return try {
+            Log.d(TAG, "Waiting for realtime connection...")
+            
+            if (isRealtimeConnected) {
+                Log.d(TAG, "Already connected")
+                return true
+            }
+            
+            // Try to establish connection
+            ensureRealtimeConnection()
+            true
+            
+        } catch (e: Exception) {
+            Log.e(TAG, "Error waiting for connection: ${e.message}", e)
+            false
+        }
+    }
+    
+    // Force reconnect (useful for recovery)
+    suspend fun forceReconnect() {
+        try {
+            Log.d(TAG, "Forcing realtime reconnection...")
+            isRealtimeConnected = false
+            connectionAttempts = 0
+            ensureRealtimeConnection()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to force reconnect: ${e.message}", e)
+            throw e
+        }
+    }
 } 

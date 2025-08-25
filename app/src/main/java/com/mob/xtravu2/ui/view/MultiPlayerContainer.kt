@@ -77,12 +77,20 @@ fun PlayerContainer(
     var playbackJob by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
     
+    // Ensure currentIndex is always within bounds
+    LaunchedEffect(container.playlist, currentIndex) {
+        if (!container.playlist.isNullOrEmpty() && currentIndex >= container.playlist.size) {
+            currentIndex = 0
+        }
+    }
+    
     fun playNextItem() {
         playbackJob?.cancel()
         
         // Add null safety check for playlist
         if (container.playlist.isNullOrEmpty()) return
         
+        // Ensure currentIndex is within bounds before proceeding
         if (currentIndex >= container.playlist.size) {
             currentIndex = 0
         }
@@ -92,7 +100,14 @@ fun PlayerContainer(
         playbackJob = scope.launch {
             val delayDuration = (item.duration.toDoubleOrNull() ?: 5.0) * 1000
             delay(delayDuration.toLong())
-            currentIndex = (currentIndex + 1) % container.playlist.size
+            
+            // Safely increment index with bounds checking
+            currentIndex = if (currentIndex + 1 < container.playlist.size) {
+                currentIndex + 1
+            } else {
+                0
+            }
+            
             playNextItem()
         }
     }
@@ -102,6 +117,8 @@ fun PlayerContainer(
         if (!container.playlist.isNullOrEmpty()) {
             currentIndex = 0
             playNextItem()
+        } else {
+            currentIndex = 0
         }
     }
     
@@ -110,12 +127,12 @@ fun PlayerContainer(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> {
-                    if (container.playlist?.getOrNull(currentIndex)?.type == "video") {
+                    if (container.playlist?.getOrNull(currentIndex)?.type == "video" && currentIndex < (container.playlist?.size ?: 0)) {
                         playbackJob?.cancel()
                     }
                 }
                 Lifecycle.Event.ON_RESUME -> {
-                    if (!container.playlist.isNullOrEmpty()) {
+                    if (!container.playlist.isNullOrEmpty() && currentIndex < container.playlist.size) {
                         playNextItem()
                     }
                 }
@@ -134,13 +151,15 @@ fun PlayerContainer(
         modifier = modifier
             .background(Color.Black)
     ) {
-        if (!container.playlist.isNullOrEmpty()) {
-            val currentItem = container.playlist[currentIndex]
-            when (currentItem.type.toPlaylistItemType()) {
-                PlaylistItemType.IMAGE -> ImagePlayer(item = currentItem)
-                PlaylistItemType.VIDEO -> VideoPlayer(item = currentItem)
-                PlaylistItemType.WEBPAGE -> WebPagePlayer(item = currentItem)
-                PlaylistItemType.HTMLPACKAGE -> HtmlPackagePlayer(item = currentItem)
+        if (!container.playlist.isNullOrEmpty() && currentIndex < container.playlist.size) {
+            val currentItem = container.playlist.getOrNull(currentIndex)
+            currentItem?.let { item ->
+                when (item.type.toPlaylistItemType()) {
+                    PlaylistItemType.IMAGE -> ImagePlayer(item = item)
+                    PlaylistItemType.VIDEO -> VideoPlayer(item = item)
+                    PlaylistItemType.WEBPAGE -> WebPagePlayer(item = item)
+                    PlaylistItemType.HTMLPACKAGE -> HtmlPackagePlayer(item = item)
+                }
             }
         }
     }

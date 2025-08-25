@@ -43,12 +43,10 @@ class AuthUseCase @Inject constructor(
     suspend fun getPlaylistData(playlist_id: String) : Result<PlaylistData?>{
         return supabaseRepository.getPlaylistChangeData(playlist_id)
     }
-    
-    suspend fun testRealtimeConnection(): Boolean {
-        return supabaseRepository.testRealtimeConnection()
+    suspend fun getDeviceTableData(deviceId: String) : Result<Devices?>{
+        return supabaseRepository.getDeviceTableData(deviceId)
     }
-    
-    suspend fun testSimpleFlow(deviceId: String): Flow<PostgresAction> {
-        return supabaseRepository.testSimpleFlow(deviceId)
-    }
+
+
+
 } 
