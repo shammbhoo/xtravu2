@@ -44,6 +44,10 @@ class AppViewModel @Inject constructor(
     private val fileDownloadManager: FileDownloadManager? = null,
     private val qrCodeGenerator: com.mob.xtravu2.utils.QRCodeGenerator
 ) : ViewModel() {
+    private val _deviceState = MutableStateFlow<Devices?>(null)
+    val deviceState: StateFlow<Devices?> = _deviceState
+
+
     private val _uiState = MutableStateFlow(AppState())
     val uiState: StateFlow<AppState> = _uiState
     
@@ -176,7 +180,9 @@ class AppViewModel @Inject constructor(
             try {
                 println("Starting subscription to device changes for: $deviceId")
                 // Set subscription as active
-                _uiState.update { it.copy(isSubscriptionActive = true) }
+                _uiState.update {
+                    it.copy(isSubscriptionActive = true)
+                }
                 
 
                 
@@ -214,12 +220,13 @@ class AppViewModel @Inject constructor(
 
                             println("Trimmed email: $trimmedEmail")
                             println("Trimmed password: $trimmedPassword")
-                            
+                            _uiState.update { it.copy(isSubscriptionActive = false) }
                             signIn(context,trimmedEmail, trimmedPassword)
                             goToPlayerScreen()
                         } else {
                             println("Error: Device credentials are null or empty")
                             _uiState.update { it.copy(error = "Device credentials not available") }
+                            _uiState.update { it.copy(isSubscriptionActive = false) }
                         }
                     } else {
                         // Device is unpaired, stop telemetry
@@ -236,6 +243,7 @@ class AppViewModel @Inject constructor(
             }
         }
     }
+
 
     fun subscribeToCheckDevicesForPlaylistUpdate(context: Context, deviceId: String) {
         // Cancel any existing subscription first
@@ -323,29 +331,49 @@ class AppViewModel @Inject constructor(
             }
         }
     }
-    
+
+    fun stopDeviceSubscription(){
+        viewModelScope.launch{
+            authUseCase.stopDeviceSubscription()
+        }
+    }
 
     fun getDeviceTableData(context:Context,deviceId: String){
         viewModelScope.launch{
-          /*  try {
+          try {
                 val result=authUseCase.getDeviceTableData(deviceId)
                 result.fold(
                     onSuccess = {
                         deviceData->
                         if (deviceData!=null){
                             println("Device data::$deviceData")
-                            try {
-                             val playlist=   sharedPreferencesManager!!.getPlaylistConfig(context)
-                                if (deviceData.pair && deviceData.playlist_id!=null && playlist==null){
-                                    getPlaylistData(context,deviceData.playlist_id)
-                                }
-                                else{
+                            // Check if playlist has been updated by comparing timestamps
+                            val newTimestamp = deviceData.playlist_update_timestamp?.toString() ?: ""
+                            val storedTimestamp = sharedPreferencesManager?.getStringData(context, "playlist_update_timestamp") ?: ""
 
+                            Log.d("AppViewModel", "🕐 Timestamp comparison - New: '$newTimestamp', Stored: '$storedTimestamp'")
+
+                            if (newTimestamp.isNotEmpty() && newTimestamp != storedTimestamp) {
+                                Log.d("AppViewModel", "🔄 Playlist timestamp changed, getting new playlist data")
+
+                                // Save the new timestamp
+                                sharedPreferencesManager?.saveStringData(context, "playlist_update_timestamp", newTimestamp)
+
+                                // Get new playlist data
+                                deviceData.playlist_id?.let { playlistId ->
+                                    if (playlistId.isNotEmpty()) {
+                                        Log.d("AppViewModel", "COLLECT: Getting playlist data for: $playlistId")
+                                        getPlaylistData(context, playlistId)
+                                    } else {
+                                        Log.w("AppViewModel", "COLLECT: playlist_id is empty")
+                                    }
+                                } ?: run {
+                                    Log.w("AppViewModel", "COLLECT: playlist_id is null")
                                 }
-                            }
-                            catch (e: Exception){
-                                e.printStackTrace()
-                                println("111Error getting device data: ${e.message}")
+                            } else if (newTimestamp.isNotEmpty() && newTimestamp == storedTimestamp) {
+                                Log.d("AppViewModel", "⏭️ Playlist timestamp unchanged, skipping playlist fetch")
+                            } else {
+                                Log.w("AppViewModel", "⚠️ Invalid timestamp data - New: '$newTimestamp'")
                             }
                         }
                     }, onFailure = {
@@ -357,7 +385,7 @@ class AppViewModel @Inject constructor(
             }
             catch (e: Exception){
                 e.printStackTrace()
-            }*/
+            }
         }
     }
 
@@ -1393,6 +1421,10 @@ class AppViewModel @Inject constructor(
         super.onCleared()
         stopTelemetryDataInsertion()
         println("AppViewModel cleared, telemetry stopped")
+        viewModelScope.launch{
+            authUseCase.stopDeviceSubscription()
+        }
+
     }
 
     /**

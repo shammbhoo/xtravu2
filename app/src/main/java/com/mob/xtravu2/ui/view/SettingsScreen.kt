@@ -512,7 +512,12 @@ fun SettingsScreen(viewModel: AppViewModel) {
             viewModel.subscribeToDeviceChanges(context,deviceId)
         }
     }
-
+    // Automatically cleanup when Composable leaves composition
+    DisposableEffect(Unit) {
+        onDispose {
+            viewModel.stopDeviceSubscription()
+        }
+    }
     // Handle QR format toggle
     val handleToggleQRFormat = {
         useSimpleQRFormat = !useSimpleQRFormat

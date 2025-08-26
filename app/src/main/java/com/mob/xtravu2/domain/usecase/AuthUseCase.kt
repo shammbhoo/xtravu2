@@ -31,7 +31,7 @@ class AuthUseCase @Inject constructor(
         return supabaseRepository.insertDeviceTelemetryData(deviceTelemetry)
     }
 
-    suspend fun subscribeToCheckDevicesForPlaylistUpdate(deviceId: String): Flow<Devices>{
+    fun subscribeToCheckDevicesForPlaylistUpdate(deviceId: String): Flow<Devices>{
         return supabaseRepository.subscribeToCheckDevicesForPlaylistUpdate(deviceId)
     }
 
@@ -47,6 +47,8 @@ class AuthUseCase @Inject constructor(
         return supabaseRepository.getDeviceTableData(deviceId)
     }
 
-
+    suspend fun stopDeviceSubscription() {
+      supabaseRepository.stopDeviceSubscription()
+    }
 
 } 

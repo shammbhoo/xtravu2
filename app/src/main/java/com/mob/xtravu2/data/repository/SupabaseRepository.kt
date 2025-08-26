@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.onCompletion
 class SupabaseRepository @Inject constructor(
     private val supabaseConfig: SupabaseConfig
 ) {
+    private var deviceChannel: RealtimeChannel? = null
 
 
     suspend fun signOut(): Result<Unit> {
@@ -231,7 +232,15 @@ class SupabaseRepository @Inject constructor(
             supabaseConfig.realtime.connect()
             Log.d("SupabaseRepository", "Realtime connection established")
 
+            // Remove previous channel if exists
+            deviceChannel?.let {
+                it.unsubscribe()
+                supabaseConfig.realtime.removeChannel(it)
+            }
+
             val channel: RealtimeChannel = supabaseConfig.realtime.channel("realtime:public:otp")
+            deviceChannel = channel
+
             Log.d("SupabaseRepository", "Channel created: realtime:public:otp")
 
             // Create flow for changes
@@ -292,91 +301,69 @@ class SupabaseRepository @Inject constructor(
             throw e
         }
     }
-    suspend fun subscribeToCheckDevicesForPlaylistUpdate(deviceId: String): Flow<Devices> {
-        Log.d("SupabaseRepository", "Starting subscription for deviceId: $deviceId")
 
+   fun subscribeToCheckDevicesForPlaylistUpdate(deviceId: String): Flow<Devices> {
         return flow {
-            try {
-                // 1. Ensure realtime connection is established
-                Log.d("SupabaseRepository", "Establishing realtime connection...")
-                supabaseConfig.realtime.connect()
-                
-                // Wait for connection to stabilize
-                kotlinx.coroutines.delay(1000)
-                
-                // 2. Create the main channel for devices table
-                val channel = supabaseConfig.realtime.channel("realtime:public:devices")
-                Log.d("SupabaseRepository", "Main channel created: realtime:public:devices")
+            while (true) {
+                try {
+                    // Ensure realtime connection
+                    supabaseConfig.realtime.connect()
 
-                // 3. Query the initial device row first
-                Log.d("SupabaseRepository", "Querying initial device data for deviceId: $deviceId")
-                val response = supabaseConfig.database
-                    .from("devices")
-                    .select() {
-                        filter {
-                            eq("device_id", deviceId)
+                    // Remove previous channel if exists
+                    deviceChannel?.let {
+                        it.unsubscribe()
+                        supabaseConfig.realtime.removeChannel(it)
+                    }
+
+                    val channel = supabaseConfig.realtime.channel("realtime:public:devices")
+                    deviceChannel = channel
+
+
+                    val flow = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
+                        table = "devices"
+                        filter = "device_id=eq.$deviceId"
+                    }
+                        .filter { action ->
+                            action is PostgresAction.Insert || action is PostgresAction.Update
                         }
-                    }
+                        .map { action ->
+                            val record = when (action) {
+                                is PostgresAction.Insert -> action.record
+                                is PostgresAction.Update -> action.record
+                                else -> emptyMap()
+                            }
 
-                val initial: Devices? = response.decodeList<Devices>().firstOrNull()
-                Log.d("SupabaseRepository", "Initial device data: $initial")
+                            if (record.isEmpty()) {
+                                Log.w("SupabaseRepository", "Empty record received")
+                            }
 
-                // 4. Emit initial data immediately if available
-                if (initial != null) {
-                    Log.d("SupabaseRepository", "Emitting initial device data: $initial")
-                    emit(initial)
-                } else {
-                    Log.w("SupabaseRepository", "No initial device data found for deviceId: $deviceId")
-                }
-
-                // 5. Create and subscribe to realtime flow
-                Log.d("SupabaseRepository", "Setting up realtime subscription...")
-                
-                // Create the postgres change flow
-                val postgresFlow = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
-                    table = "devices"
-                    filter = "device_id=eq.$deviceId"
-                }
-                
-                // Subscribe to the channel BEFORE processing the flow
-                Log.d("SupabaseRepository", "Subscribing to channel...")
-                channel.subscribe(blockUntilSubscribed = true)
-                Log.d("SupabaseRepository", "Channel subscribed successfully")
-
-                // 6. Process the realtime flow
-                Log.d("SupabaseRepository", "Starting to process realtime updates...")
-                postgresFlow
-                    .filter { action: PostgresAction ->
-                        Log.d("SupabaseRepository", "Received realtime action: $action for deviceId: $deviceId")
-                        action is PostgresAction.Insert || action is PostgresAction.Update
-                    }
-                    .map { action: PostgresAction ->
-                        val record = when (action) {
-                            is PostgresAction.Insert -> action.record
-                            is PostgresAction.Update -> action.record
-                            else -> emptyMap()
+                            val gson = Gson()
+                            gson.fromJson(record.toString(), Devices::class.java)
                         }
 
-                        Log.d("SupabaseRepository", "Processing realtime record: $record")
-                        val gson = Gson()
-                        val device = gson.fromJson(record.toString(), Devices::class.java)
-                        Log.d("SupabaseRepository", "Parsed device from realtime: $device")
-                        device
-                    }
-                    .collect { device ->
-                        Log.d("SupabaseRepository", "Emitting realtime device update: $device")
-                        emit(device)
-                    }
+                    // Subscribe to channel
+                    channel.subscribe(blockUntilSubscribed = true)
+                    Log.d("SupabaseRepository", "Channel subscribed successfully")
 
-            } catch (e: Exception) {
-                Log.e("SupabaseRepository", "Error in subscribeToCheckDevicesForPlaylistUpdate: ${e.message}", e)
-                throw e
+                    // Emit values until something fails
+                    emitAll(flow)
+
+                } catch (e: Exception) {
+                    Log.e("SupabaseRepository", "Realtime subscription failed: ${e.message}", e)
+                    delay(5000) // wait 5s before retry
+                    Log.d("SupabaseRepository", "Retrying subscription...")
+                }
             }
         }
     }
-
-
-    
+    // Call when you no longer need updates
+   suspend fun stopDeviceSubscription() {
+        deviceChannel?.let {
+            it.unsubscribe()
+            supabaseConfig.realtime.removeChannel(it)
+            deviceChannel = null
+        }
+    }
 
 
 

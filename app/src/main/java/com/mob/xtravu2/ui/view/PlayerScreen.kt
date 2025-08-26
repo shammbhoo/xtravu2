@@ -23,8 +23,6 @@ package com.mob.xtravu2.ui.view
  */
 
 import android.Manifest
-import android.app.Activity
-import android.content.Intent
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -71,7 +69,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import com.mob.xtravu2.MainActivity
 import com.mob.xtravu2.ui.viewmodel.AppViewModel
 import com.mob.xtravu2.utils.DeviceInfoUtils.toGsonObject
 import com.mob.xtravu2.utils.FileDownloadManager
@@ -188,8 +185,6 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
     }
     
 
-
-
     var locationJson by remember { mutableStateOf<JSONObject?>(null) }
     var shouldStartTelemetryWithoutLocation by remember { mutableStateOf(false) }
 
@@ -256,7 +251,7 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
         if (state.isSubscriptionActive && locationJson == null) {
             // Wait 10 seconds for location, then start telemetry without it
             delay(10000)
-            if (locationJson == null) {
+            if (locationJson != null) {
                 Log.d("PlaylistModeScreen", "Location timeout reached, starting telemetry without location")
                 try {
                     shouldStartTelemetryWithoutLocation = true
@@ -272,15 +267,27 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
     
     // Start download process when entering playlist mode if not already completed
     LaunchedEffect(state.playlistConfig) {
-        if (state.playlistConfig != null && !state.downloadCompleted && !state.isDownloading) {
+        if (state.playlistConfig != null
+            && !state.downloadCompleted
+            && !state.isDownloading) {
             Log.d("PlaylistModeScreen", "Starting playlist download...")
             viewModel.startPlaylistDownload(context, state.playlistConfig)
         }
     }
     val deviceId = viewModel.getDeviceId(context)
     Log.d("PlaylistModeScreen", "Device ID: $deviceId")
-    
     // Subscribe to device changes only once when the screen is displayed
+    LaunchedEffect(deviceId) {
+        if (deviceId.isNotEmpty()) {
+            viewModel.subscribeToCheckDevicesForPlaylistUpdate(context,deviceId)
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            viewModel.stopDeviceSubscription()
+        }
+    }
+/*    // Subscribe to device changes only once when the screen is displayed
     LaunchedEffect(deviceId) {
         if (deviceId.isNotEmpty()) {
             Log.d("PlaylistModeScreen", "Starting subscription for device: $deviceId")
@@ -290,7 +297,8 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
                 Log.d("PlaylistModeScreen", "Attempting to start subscription...")
                 viewModel.subscribeToCheckDevicesForPlaylistUpdate(context, deviceId)
                 Log.d("PlaylistModeScreen", "Subscription started successfully")
-            } catch (e: Exception) {
+            }
+            catch (e: Exception) {
                 Log.e("PlaylistModeScreen", "Failed to start subscription: ${e.message}", e)
                 // Retry after a longer delay
                 delay(3000)
@@ -298,14 +306,16 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
                     Log.d("PlaylistModeScreen", "Retrying subscription...")
                     viewModel.subscribeToCheckDevicesForPlaylistUpdate(context, deviceId)
                     Log.d("PlaylistModeScreen", "Retry successful")
-                } catch (retryException: Exception) {
+                }
+                catch (retryException: Exception) {
                     Log.e("PlaylistModeScreen", "Retry failed: ${retryException.message}", retryException)
                 }
             }
+
         } else {
             Log.w("PlaylistModeScreen", "Device ID is empty, cannot subscribe")
         }
-    }
+    }*/
     LaunchedEffect(deviceId) {
         if (deviceId.isNotEmpty()) {
             Log.d("SinglePlayerModeScreen", "Starting subscription for device: $deviceId")
@@ -316,16 +326,20 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
     }
     // Debug: Log download state changes
     LaunchedEffect(state.isDownloading, state.downloadCompleted, state.downloadProgress) {
-        Log.d("PlaylistModeScreen", "Download state changed - isDownloading: ${state.isDownloading}, completed: ${state.downloadCompleted}, progress: ${state.downloadProgress}")
+              Log.d("PlaylistModeScreen", "Download state changed - isDownloading: " +
+                "${state.isDownloading}, completed: " +
+                "${state.downloadCompleted}, progress:" +
+                " ${state.downloadProgress}")
         if (state.downloadCompleted){
-        /*    viewModel.clearDownloadedDataStatus(context)
+           /*
+            viewModel.clearDownloadedDataStatus(context)
             context.startActivity(Intent(context, MainActivity::class.java))
-            activity.finish()*/
+            activity.finish()
+            */
 
         }
 
     }
-    
     Box(
         modifier = Modifier
             .fillMaxSize()
