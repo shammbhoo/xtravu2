@@ -2,41 +2,28 @@ package com.mob.xtravu2.data.repository
 
 import android.util.Log
 import com.google.gson.Gson
-import com.google.gson.JsonParser
 import com.mob.xtravu2.data.SupabaseConfig
 import com.mob.xtravu2.data.model.DeviceTelemetry
 import com.mob.xtravu2.data.model.Devices
 import com.mob.xtravu2.data.model.GenerateDeviceOtp
 import com.mob.xtravu2.data.model.Otp
-import com.mob.xtravu2.data.model.PlaylistConfig
 import com.mob.xtravu2.data.model.PlaylistData
-import com.mob.xtravu2.data.model.ScreenResolution
+import com.mob.xtravu2.data.model.ScheduleJsonConfig
 import io.github.jan.supabase.gotrue.providers.builtin.Email
 import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.postgrest.rpc
 import io.github.jan.supabase.realtime.PostgresAction
+import io.github.jan.supabase.realtime.RealtimeChannel
 import io.github.jan.supabase.realtime.channel
 import io.github.jan.supabase.realtime.postgresChangeFlow
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.delay
-import javax.inject.Inject
-import javax.inject.Singleton
-
-import io.github.jan.supabase.realtime.RealtimeChannel
-import kotlinx.coroutines.flow.flow
-
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onCompletion
-
-
-
-
-
+import javax.inject.Inject
+import javax.inject.Singleton
 
 
 @Singleton
@@ -302,6 +289,10 @@ class SupabaseRepository @Inject constructor(
         }
     }
 
+
+
+
+
    fun subscribeToCheckDevicesForPlaylistUpdate(deviceId: String): Flow<Devices> {
         return flow {
             while (true) {
@@ -399,6 +390,75 @@ class SupabaseRepository @Inject constructor(
         }
     }
 
+    suspend fun getScheduleJsonTable(deviceId: String): Result<ScheduleJsonConfig?> {
+        return try {
+            val response = supabaseConfig.database
+                .from("schedule_json")
+                .select() {
+                    filter{
+                        eq("device_id", deviceId)
+                    }
+                }
+            val scheduleJsonConfigData = response.decodeList<ScheduleJsonConfig>()
+            Result.success(scheduleJsonConfigData.firstOrNull())
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+    fun subscribeToCheckScheduleJsonUpdate(deviceId: String): Flow<ScheduleJsonConfig> {
+        return flow {
+            while (true) {
+                try {
+                    // Ensure realtime connection
+                    supabaseConfig.realtime.connect()
+
+                    // Remove previous channel if exists
+                    deviceChannel?.let {
+                        it.unsubscribe()
+                        supabaseConfig.realtime.removeChannel(it)
+                    }
+
+                    val channel = supabaseConfig.realtime.channel("realtime:public:schedule_json")
+                    deviceChannel = channel
+
+
+                    val flow = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
+                        table = "schedule_json"
+                        filter = "device_id=eq.$deviceId"
+                    }
+                        .filter { action ->
+                            action is PostgresAction.Insert || action is PostgresAction.Update
+                        }
+                        .map { action ->
+                            val record = when (action) {
+                                is PostgresAction.Insert -> action.record
+                                is PostgresAction.Update -> action.record
+                                else -> emptyMap()
+                            }
+
+                            if (record.isEmpty()) {
+                                Log.w("SupabaseRepository", "Empty record received")
+                            }
+
+                            val gson = Gson()
+                            gson.fromJson(record.toString(), ScheduleJsonConfig::class.java)
+                        }
+
+                    // Subscribe to channel
+                    channel.subscribe(blockUntilSubscribed = true)
+                    Log.d("SupabaseRepository", "Channel subscribed successfully")
+
+                    // Emit values until something fails
+                    emitAll(flow)
+
+                } catch (e: Exception) {
+                    Log.e("SupabaseRepository", "Realtime subscription failed: ${e.message}", e)
+                    delay(5000) // wait 5s before retry
+                    Log.d("SupabaseRepository", "Retrying subscription...")
+                }
+            }
+        }
+    }
 
     suspend fun getSubscribePlaylistChangeData(playlist_id: String): Flow<PlaylistData>{
         Log.d("SupabaseRepository", "Starting subscription to device changes for deviceId: $playlist_id")

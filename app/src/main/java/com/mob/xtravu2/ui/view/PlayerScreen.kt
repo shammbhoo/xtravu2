@@ -84,13 +84,14 @@ import org.json.JSONObject
 fun PlayerScreen(viewModel: AppViewModel) {
     val state = viewModel.uiState.collectAsState().value
     println("state player content::"+state.playerContainers)
+    PlaylistModeScreen(viewModel = viewModel)
     // Show playlist mode by default if available
-    if (state.isPlaylistMode && state.playerContainers.isNotEmpty()) {
+    /*if (state.isPlaylistMode && state.playerContainers.isNotEmpty()) {
         PlaylistModeScreen(viewModel = viewModel)
     } else {
        // SinglePlayerModeScreen(viewModel = viewModel)
         PlaylistModeScreen(viewModel = viewModel)
-    }
+    }*/
 }
 
 @Composable
@@ -274,6 +275,18 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
             viewModel.startPlaylistDownload(context, state.playlistConfig)
         }
     }
+
+    // Start download process when entering playlist mode if not already completed
+    LaunchedEffect(state.playlistScheduleJsonConfig) {
+        if (state.playlistScheduleJsonConfig != null
+            && !state.downloadCompleted
+            && !state.isDownloading) {
+            Log.d("PlaylistModeScreen", "Starting playlist download...")
+            viewModel.startScheduleJsonPlaylistDownload(context, state.playlistScheduleJsonConfig)
+        }
+    }
+
+
     val deviceId = viewModel.getDeviceId(context)
     Log.d("PlaylistModeScreen", "Device ID: $deviceId")
     // Subscribe to device changes only once when the screen is displayed
@@ -287,57 +300,21 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
             viewModel.stopDeviceSubscription()
         }
     }
-/*    // Subscribe to device changes only once when the screen is displayed
-    LaunchedEffect(deviceId) {
-        if (deviceId.isNotEmpty()) {
-            Log.d("PlaylistModeScreen", "Starting subscription for device: $deviceId")
-            // Add a longer delay to ensure the screen and realtime connection are fully initialized
-            delay(1000)
-            try {
-                Log.d("PlaylistModeScreen", "Attempting to start subscription...")
-                viewModel.subscribeToCheckDevicesForPlaylistUpdate(context, deviceId)
-                Log.d("PlaylistModeScreen", "Subscription started successfully")
-            }
-            catch (e: Exception) {
-                Log.e("PlaylistModeScreen", "Failed to start subscription: ${e.message}", e)
-                // Retry after a longer delay
-                delay(3000)
-                try {
-                    Log.d("PlaylistModeScreen", "Retrying subscription...")
-                    viewModel.subscribeToCheckDevicesForPlaylistUpdate(context, deviceId)
-                    Log.d("PlaylistModeScreen", "Retry successful")
-                }
-                catch (retryException: Exception) {
-                    Log.e("PlaylistModeScreen", "Retry failed: ${retryException.message}", retryException)
-                }
-            }
-
-        } else {
-            Log.w("PlaylistModeScreen", "Device ID is empty, cannot subscribe")
-        }
-    }*/
     LaunchedEffect(deviceId) {
         if (deviceId.isNotEmpty()) {
             Log.d("SinglePlayerModeScreen", "Starting subscription for device: $deviceId")
-            viewModel.getDeviceTableData(context, deviceId)
+            viewModel.subscribeToCheckScheduleJsonUpdate(context, deviceId)
         } else {
             Log.w("SinglePlayerModeScreen", "Device ID is empty, cannot subscribe")
         }
     }
+
     // Debug: Log download state changes
     LaunchedEffect(state.isDownloading, state.downloadCompleted, state.downloadProgress) {
               Log.d("PlaylistModeScreen", "Download state changed - isDownloading: " +
                 "${state.isDownloading}, completed: " +
                 "${state.downloadCompleted}, progress:" +
                 " ${state.downloadProgress}")
-        if (state.downloadCompleted){
-           /*
-            viewModel.clearDownloadedDataStatus(context)
-            context.startActivity(Intent(context, MainActivity::class.java))
-            activity.finish()
-            */
-
-        }
 
     }
     Box(
@@ -417,7 +394,8 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
                 viewModel = viewModel,
                 modifier = Modifier.fillMaxSize()
             )
-        } else {
+        }
+        else {
             Log.d("PlaylistModeScreen", "No player containers available yet")
             
             // Debug: Add a test button when no containers are available
@@ -451,11 +429,6 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
                 ) {
                     Text("Check Status")
                 }
-                
-
-                
-
-                
                 // Show any errors
                 state.error?.let { error ->
                     Spacer(modifier = Modifier.height(8.dp))
@@ -465,40 +438,14 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
-                
-
-
 
             }
         }
         
         // Playing indicator at top (only show when content is playing)
-        if (state.playerContainers.isNotEmpty() && state.downloadCompleted && !state.isDownloading) {
-          /*  Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 16.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    // Small green dot to indicate playing
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .background(Color.Green, CircleShape)
-                    )
-                    
-                    Text(
-                        text = "Playing Content",
-                        color = Color.Green,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
-                        )
-                    )
-                }
-            }*/
+        if (state.playerContainers.isNotEmpty()
+            && state.downloadCompleted
+            && !state.isDownloading) {
         }
         
         // Download progress bar at bottom - only show during active download
@@ -513,7 +460,11 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
         }
     }
 }
-
+/*
+*
+For example three schedule have like A, B, C each schedule follow the condition 4 and more things order wise check which schedule or completed then play remaining schedule items
+*
+* */
 @Composable
 fun DownloadProgressOverlay(
     progress: FileDownloadManager.DownloadProgress?,
@@ -528,7 +479,8 @@ fun DownloadProgressOverlay(
         Column(
             horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(24.dp)
-        ) {
+        )
+        {
             // Main progress indicator
             CircularProgressIndicator(
                 color = Color.Green,
@@ -616,7 +568,8 @@ fun DownloadProgressBar(
             .fillMaxWidth()
             .background(Color.Black.copy(alpha = 0.95f))
             .padding(16.dp)
-    ) {
+    )
+    {
         Column(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -712,359 +665,6 @@ fun DownloadProgressBar(
     }
 }
 
-@Composable
-fun SinglePlayerModeScreen(viewModel: AppViewModel) {
-    val state = viewModel.uiState.collectAsState().value
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val context = LocalContext.current
-
-    var currentIndex by remember { mutableStateOf(0) }
-    var playbackJob by remember { mutableStateOf<Job?>(null) }
-    val scope = rememberCoroutineScope()
-    val activity = LocalContext.current as ComponentActivity
-    val locationHelper = remember { LocationHelper(activity) }
-    
-    // State to control download progress bar visibility
-    var showDownloadProgress by remember { mutableStateOf(false) }
-    
-    // State to control settings button visibility
-    var showSettingsButton by remember { mutableStateOf(false) }
-    var settingsButtonTimeoutJob by remember { mutableStateOf<Job?>(null) }
-    
-    // Function to show settings button temporarily
-    fun showSettingsButtonTemporarily() {
-        Log.d("SinglePlayerModeScreen", "showSettingsButtonTemporarily called, current state: $showSettingsButton")
-        showSettingsButton = true
-        settingsButtonTimeoutJob?.cancel()
-        settingsButtonTimeoutJob = scope.launch {
-            delay(20000) // Hide after 20 seconds
-            showSettingsButton = false
-            Log.d("SinglePlayerModeScreen", "Settings button hidden after timeout")
-        }
-        Log.d("SinglePlayerModeScreen", "Settings button shown, will hide in 20 seconds")
-    }
-
-    // Listen to remote navigation events from AppViewModel
-    val remoteNavigationTriggered = viewModel.remoteNavigationTriggered.collectAsState().value
-    
-    // Handle remote navigation events from AppViewModel
-    LaunchedEffect(remoteNavigationTriggered) {
-        if (remoteNavigationTriggered) {
-            showSettingsButtonTemporarily()
-        }
-    }
-    
-    // Debug: Log settings button state changes
-    LaunchedEffect(showSettingsButton) {
-        Log.d("SinglePlayerModeScreen", "Settings button visibility changed to: $showSettingsButton")
-    }
-    
-    // Show download progress bar when downloading starts
-    LaunchedEffect(state.isDownloading) {
-        if (state.isDownloading) {
-            showDownloadProgress = true
-        }
-    }
-    
-    // Hide download progress bar after completion
-    LaunchedEffect(state.downloadCompleted) {
-        if (state.downloadCompleted && showDownloadProgress) {
-            delay(3000) // Wait 3 seconds after completion
-            showDownloadProgress = false
-        }
-    }
-    
-    // Enable immersive mode when single player mode is active
-    LaunchedEffect(Unit) {
-        // Add a small delay to ensure activity is fully initialized
-        kotlinx.coroutines.delay(100)
-        try {
-            ImmersiveModeUtils.enableStickyImmersiveMode(activity)
-        } catch (e: Exception) {
-            // Log error but don't crash
-            android.util.Log.e("SinglePlayerModeScreen", "Error enabling immersive mode: ${e.message}")
-        }
-    }
-    
-    // Ensure immersive mode is maintained and cleaned up properly
-    DisposableEffect(Unit) {
-        onDispose {
-            // Keep immersive mode active when leaving single player mode
-        }
-    }
-    
-    // Re-enable immersive mode when system UI becomes visible
-    LaunchedEffect(Unit) {
-        // Set up a periodic check to ensure immersive mode stays active
-        while (true) {
-            kotlinx.coroutines.delay(2000) // Check every 2 seconds to reduce overhead
-            try {
-                ImmersiveModeUtils.enableStickyImmersiveMode(activity)
-            } catch (e: Exception) {
-                // Log error but continue
-                android.util.Log.e("SinglePlayerModeScreen", "Error in periodic immersive mode check: ${e.message}")
-            }
-            if (!state.isSubscriptionActive) break // Stop if not in active state
-        }
-    }
-    
-
-
-
-    var locationJson by remember { mutableStateOf<JSONObject?>(null) }
-    var shouldStartTelemetryWithoutLocation by remember { mutableStateOf(false) }
-
-    // Runtime permission launcher for location
-    val locationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { permissions ->
-        val granted = permissions.values.any { it }
-        Log.d("SinglePlayerModeScreen", "Location permissions result: $permissions")
-        if (granted) {
-            Log.d("SinglePlayerModeScreen", "Permissions granted, requesting location...")
-            // Force a small delay to ensure permissions are fully processed
-            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
-                kotlinx.coroutines.delay(500)
-                locationHelper.getLocationJson { json ->
-                    Log.d("SinglePlayerModeScreen", "Location after permission grant: $json")
-                    locationJson = json
-                    Log.d("SinglePlayerModeScreen", "locationJson updated to: $locationJson")
-                }
-            }
-        } else {
-            Log.w("SinglePlayerModeScreen", "Location permissions denied")
-        }
-    }
-
-    // Request location when Composable is first shown
-    LaunchedEffect(Unit) {
-        Log.d("SinglePlayerModeScreen", "Requesting location...")
-        locationHelper.getLocationJson { json ->
-            Log.d("SinglePlayerModeScreen", "Location callback received: $json")
-            if (json == null) {
-                // Location is null, likely due to missing permissions
-                Log.d("SinglePlayerModeScreen", "Location is null, requesting permissions...")
-                locationPermissionLauncher.launch(
-                    arrayOf(
-                        Manifest.permission.ACCESS_FINE_LOCATION,
-                        Manifest.permission.ACCESS_COARSE_LOCATION
-                    )
-                )
-            }
-            locationJson = json
-        }
-    }
-
-    // Start telemetry data insertion when device is paired and location is available
-    LaunchedEffect(state.isSubscriptionActive, locationJson) {
-        if (state.isSubscriptionActive && locationJson != null) {
-            Log.d("SinglePlayerModeScreen", "Starting telemetry with location: $locationJson")
-            startTelemetryDataInsertion(viewModel, context, locationJson!!.toGsonObject())
-        } else if (state.isSubscriptionActive && locationJson == null) {
-            Log.d("SinglePlayerModeScreen", "Device paired but location not available yet, waiting...")
-        }
-    }
-    
-    // Start telemetry without location after timeout if device is paired
-    LaunchedEffect(state.isSubscriptionActive) {
-        if (state.isSubscriptionActive && locationJson == null) {
-            // Wait 10 seconds for location, then start telemetry without it
-            delay(10000)
-            if (locationJson == null) {
-                Log.d("SinglePlayerModeScreen", "Location timeout reached, starting telemetry without location")
-                shouldStartTelemetryWithoutLocation = true
-                startTelemetryDataInsertion(viewModel, context, locationJson!!.toGsonObject())
-            }
-        }
-    }
-
-    // Get device ID and subscribe to device changes for playlist updates
-    val deviceId = viewModel.getDeviceId(context)
-    Log.d("SinglePlayerModeScreen", "Device ID: $deviceId")
-    
-    // Subscribe to device changes only once when the screen is displayed
-    LaunchedEffect(deviceId) {
-        if (deviceId.isNotEmpty()) {
-            Log.d("SinglePlayerModeScreen", "Starting subscription for device: $deviceId")
-            // Add a longer delay to ensure the screen and realtime connection are fully initialized
-            delay(1000)
-            try {
-                Log.d("SinglePlayerModeScreen", "Attempting to start subscription...")
-                viewModel.subscribeToCheckDevicesForPlaylistUpdate(context, deviceId)
-                Log.d("SinglePlayerModeScreen", "Subscription started successfully")
-            } catch (e: Exception) {
-                Log.e("SinglePlayerModeScreen", "Failed to start subscription: ${e.message}", e)
-                // Retry after a longer delay
-                delay(3000)
-                try {
-                    Log.d("SinglePlayerModeScreen", "Retrying subscription...")
-                    viewModel.subscribeToCheckDevicesForPlaylistUpdate(context, deviceId)
-                    Log.d("SinglePlayerModeScreen", "Retry successful")
-                } catch (retryException: Exception) {
-                    Log.e("SinglePlayerModeScreen", "Retry failed: ${retryException.message}", retryException)
-                }
-            }
-        } else {
-            Log.w("SinglePlayerModeScreen", "Device ID is empty, cannot subscribe")
-        }
-    }
-    // Subscribe to device changes only once when the screen is displayed
-    LaunchedEffect(deviceId) {
-        if (deviceId.isNotEmpty()) {
-            Log.d("SinglePlayerModeScreen", "Starting subscription for device: $deviceId")
-            viewModel.getDeviceTableData(context, deviceId)
-        } else {
-            Log.w("SinglePlayerModeScreen", "Device ID is empty, cannot subscribe")
-        }
-    }
-    
-    // Debug: Log subscription status changes
-    LaunchedEffect(state.isSubscriptionActive) {
-        Log.d("SinglePlayerModeScreen", "Subscription status changed: ${state.isSubscriptionActive}")
-    }
-
-    fun playNextItem() {
-        playbackJob?.cancel()
-
-        if (currentIndex >= state.contentList.size) {
-            currentIndex = 0
-        }
-
-        val item = state.contentList.getOrNull(currentIndex) ?: return
-        viewModel.playContent(item)
-
-        playbackJob = scope.launch {
-            val delayDuration = (item.duration!!.toDouble() * 1000).toLong()
-            delay(delayDuration)
-            currentIndex = (currentIndex + 1) % state.contentList.size
-            playNextItem()
-        }
-    }
-
-    // Start playback automatically if list has items
-    LaunchedEffect(state.contentList) {
-        if (state.contentList.isNotEmpty()) {
-            currentIndex = 0
-            playNextItem()
-        }
-    }
-
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black)
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onTap = {
-                        // Re-enable immersive mode on any touch
-                        try {
-                            ImmersiveModeUtils.enableStickyImmersiveMode(activity)
-                        } catch (e: Exception) {
-                            // Log error but don't crash
-                            android.util.Log.e("SinglePlayerModeScreen", "Error re-enabling immersive mode on touch: ${e.message}")
-                        }
-                        // Show settings button on touch
-                        showSettingsButtonTemporarily()
-                    }
-                )
-            }
-    ) {
-
-        // Settings button at top-right corner
-        if (showSettingsButton) {
-            Log.d("SinglePlayerModeScreen", "Rendering settings button - showSettingsButton: $showSettingsButton")
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 16.dp, end = 16.dp)
-                    .zIndex(1000f) // Ensure it appears above other content
-            ) {
-                IconButton(
-                    onClick = {
-                        Log.d("SinglePlayerModeScreen", "Settings button clicked")
-                        // Navigate to settings screen
-                        viewModel.navigateToSettings()
-                    },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .background(
-                            color = Color.White.copy(alpha = 0.8f), // Increased opacity
-                            shape = CircleShape
-                        )
-                        .border(
-                            width = 2.dp,
-                            color = Color.White,
-                            shape = CircleShape
-                        )
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Settings,
-                        contentDescription = "Settings",
-                        tint = Color.Black, // Changed to black for better contrast
-                        modifier = Modifier.size(24.dp)
-                        )
-                }
-            }
-        } else {
-            Log.d("SinglePlayerModeScreen", "Settings button not rendered - showSettingsButton: $showSettingsButton")
-        }
-
-        // Content should fill the entire screen
-        when {
-            state.currentContent != null -> {
-                ContentPlayer(
-                    content = state.currentContent!!,
-                    onError = { /* Handle error */ },
-                    onBack = { viewModel.goBackToContentSelection() }
-                )
-            }
-            else -> {
-
-            }
-        }
-        
-        // Playing indicator at top (only show when content is playing)
-        if (state.currentContent != null) {
-          /*  Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 16.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    // Small blue dot to indicate playing
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .background(Color.Blue, CircleShape)
-                    )
-                    
-                    Text(
-                        text = "Playing Single Content",
-                        color = Color.Blue,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
-                        )
-                    )
-                }
-            }*/
-        }
-        
-        // Download progress bar at bottom - show during active download in both modes
-        if (state.isDownloading || (showDownloadProgress && state.downloadProgress != null)) {
-            Log.d("SinglePlayerModeScreen", "Showing download progress bar")
-            DownloadProgressBar(
-                progress = state.downloadProgress,
-                isDownloading = state.isDownloading,
-                isCompleted = state.downloadCompleted,
-                modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
-            )
-        }
-    }
-}
 
 /**
  * Starts periodic telemetry data insertion every 60 seconds

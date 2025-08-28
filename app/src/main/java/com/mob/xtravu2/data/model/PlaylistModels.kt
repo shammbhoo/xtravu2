@@ -64,7 +64,8 @@ data class LegacyPlaylistConfig(
     val playlist: List<PlayerContainer>
 )
 
-
+@SuppressLint("UnsafeOptInUsageError")
+@Serializable
 data class PlayerContainer(
     val pos_x: Int,
     val pos_y: Int,
@@ -75,7 +76,8 @@ data class PlayerContainer(
     val id: Int = 0
 )
 
-
+@SuppressLint("UnsafeOptInUsageError")
+@Serializable
 data class PlaylistItem(
     val name: String,
     val subTitle: String,

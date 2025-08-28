@@ -5,6 +5,7 @@ import com.mob.xtravu2.data.model.Devices
 import com.mob.xtravu2.data.model.GenerateDeviceOtp
 import com.mob.xtravu2.data.model.Otp
 import com.mob.xtravu2.data.model.PlaylistData
+import com.mob.xtravu2.data.model.ScheduleJsonConfig
 import com.mob.xtravu2.data.repository.SupabaseRepository
 import io.github.jan.supabase.realtime.PostgresAction
 import kotlinx.coroutines.flow.Flow
@@ -50,5 +51,11 @@ class AuthUseCase @Inject constructor(
     suspend fun stopDeviceSubscription() {
       supabaseRepository.stopDeviceSubscription()
     }
+
+    suspend fun subscribeToCheckScheduleJsonUpdate(deviceId: String) : Flow<ScheduleJsonConfig?>{
+        return supabaseRepository.subscribeToCheckScheduleJsonUpdate(deviceId)
+    }
+
+
 
 } 

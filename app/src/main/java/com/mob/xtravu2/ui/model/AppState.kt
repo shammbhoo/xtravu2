@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import com.mob.xtravu2.data.model.Content
 import com.mob.xtravu2.data.model.PlaylistConfig
 import com.mob.xtravu2.data.model.PlayerContainer
+import com.mob.xtravu2.data.model.ScheduleJsonConfig
 import com.mob.xtravu2.data.model.User
 import com.mob.xtravu2.utils.FileDownloadManager
 
@@ -26,6 +27,8 @@ data class AppState(
     val qrCodeBitmap: Bitmap? = null,
     // New playlist-related state
     val playlistConfig: PlaylistConfig? = null,
+
+    val playlistScheduleJsonConfig: ScheduleJsonConfig? = null,
     val playerContainers: List<PlayerContainer> = emptyList(),
     val isPlaylistMode: Boolean = false,
     // Download progress tracking
