@@ -36,7 +36,9 @@ data class AppState(
     val downloadProgress: FileDownloadManager.DownloadProgress? = null,
     val downloadCompleted: Boolean = false,
     val playlistId: String = "",
-    val playlist_update_timestamp: String=""
+    val playlist_update_timestamp: String="",
+
+
 )
 
 enum class Screen {

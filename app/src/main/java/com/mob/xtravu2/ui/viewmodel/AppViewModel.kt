@@ -23,11 +23,13 @@ import com.mob.xtravu2.ui.model.Screen
 import com.mob.xtravu2.utils.DeviceInfoUtils
 import com.mob.xtravu2.utils.FileDownloadManager
 import com.mob.xtravu2.utils.SharedPreferencesManager
+import com.mob.xtravu2.utils.getScheduleJsonConfig
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 
@@ -359,6 +361,9 @@ class AppViewModel @Inject constructor(
                         println("C$scheduleJsonConfig")
                         // Check if playlist has been updated by comparing timestamps
                         val newTimestamp = scheduleJsonConfig.schedule_json_timestamp ?: ""
+
+
+
                         val storedTimestamp = sharedPreferencesManager?.getStringData(context, "schedule_json_timestamp") ?: ""
 
                         Log.d("AppViewModel", "🕐 ScheduleJson Timestamp comparison - New: '$newTimestamp', Stored: '$storedTimestamp'")
@@ -623,8 +628,9 @@ class AppViewModel @Inject constructor(
                     println("Existing access token found, navigating to Player screen")
                     
                     // Load any stored playlist data before navigating
-                    loadPlaylistFromStorage(context)
-                    loadScheduleJsonPlaylistFromStorage(context)
+                    startPeriodicLocalStorageCheck(context)
+                   // loadPlaylistFromStorage(context)
+                   // loadScheduleJsonPlaylistFromStorage(context)
                     _uiState.update { it.copy(
                         screen = Screen.Player,
                         isAuthenticated = true
@@ -683,8 +689,10 @@ class AppViewModel @Inject constructor(
                         println("Token saved successfully: $token")
 
                         // Load any stored playlist data before navigating
-                        loadPlaylistFromStorage(context)
-                        loadScheduleJsonPlaylistFromStorage(context)
+                        startPeriodicLocalStorageCheck(context)
+
+                       // loadPlaylistFromStorage(context)
+                        //loadScheduleJsonPlaylistFromStorage(context)
                         // Update UI state and navigate to Player screen
                         _uiState.update { it.copy(
                             isLoading = false,
@@ -910,8 +918,9 @@ class AppViewModel @Inject constructor(
      */
     fun refreshPlaylistFromStorage(context: Context) {
         Log.d("AppViewModel", "🔄 Manual refresh of playlist from storage requested")
-        loadPlaylistFromStorage(context)
-        loadScheduleJsonPlaylistFromStorage(context)
+        startPeriodicLocalStorageCheck(context)
+       // loadPlaylistFromStorage(context)
+        //loadScheduleJsonPlaylistFromStorage(context)
     }
     
     /**
@@ -1002,8 +1011,96 @@ class AppViewModel @Inject constructor(
             }
         }
     }
+    fun startPeriodicLocalStorageCheck(context: Context) {
+        viewModelScope.launch {
+            while (isActive) {
+                delay(5000) // check every 5 seconds
+                loadLocalStorageDataFromScheduleOrPlaylist(context)
+            }
+        }
+    }
+    fun loadLocalStorageDataFromScheduleOrPlaylist(context: Context){
+         viewModelScope.launch {
+             try {
+                 if (sharedPreferencesManager == null) {
+                     Log.w("AppViewModel", "SharedPreferencesManager is null, cannot load from StorageDataFromScheduleOrPlaylist")
+                     return@launch
+                 }
+                 // Check if we have stored playlist data
+                 val scheduleJsonConfig = sharedPreferencesManager.getScheduleJsonConfig(context)
+                 // Check if we have stored playlist data
+                 val playlistConfig = sharedPreferencesManager.getPlaylistConfig(context)
+                 val downloadStatus = sharedPreferencesManager.getDownloadStatus(context)
 
+                 Log.d("AppViewModel", "loadLocalStorageDataFromScheduleOrPlaylist SharedPreferences check - Config: ${scheduleJsonConfig != null}, Download: $downloadStatus")
+                 var storedConfig :PlaylistConfig?= null
+                 storedConfig = if (scheduleJsonConfig!=null){
+                     getScheduleJsonConfig(scheduleJsonConfig,playlistConfig)
+                 } else{
+                     playlistConfig
+                 }
+                 if (storedConfig != null && downloadStatus) {
+                     Log.d("AppViewModel", "loadLocalStorageDataFromScheduleOrPlaylistFound stored Schedule Json with ${storedConfig!!.playlist.size} containers")
 
+                     // Log playlist details for debugging
+                     storedConfig.playlist.forEachIndexed { index, container ->
+                         Log.d("AppViewModel", "loadLocalStorageDataFromScheduleOrPlaylistContainer $index: Schedule events size = ${container.playlist?.size ?: "null"}")
+                         if (container.playlist.isNullOrEmpty()) {
+                             Log.w("AppViewModel", "loadLocalStorageDataFromScheduleOrPlaylist Container $index has null or empty playlist!")
+                         }
+                     }
+
+                     // Use stored playlist if available and download is completed
+                     val validContainers = storedConfig.playlist.filterNotNull().filter { container ->
+                         container.playlist?.isNotEmpty() == true
+                     }
+
+                     Log.d("AppViewModel", "loadLocalStorageDataFromScheduleOrPlaylist Filtered containers: ${validContainers.size} out of ${storedConfig.playlist.size}")
+
+                     if (validContainers.isNotEmpty()) {
+                         val currentState = _uiState.value
+
+                         // ✅ Only update if playlistConfig actually changed
+                         if (currentState.playlistConfig != storedConfig) {
+                             _uiState.update {
+                                 it.copy(
+                                     playlistConfig = storedConfig,
+                                     playerContainers = validContainers,
+                                     isPlaylistMode = true,
+                                     downloadCompleted = true
+                                 )
+                             }
+                             Log.d("AppViewModel", "Updated playlist in UI state with ${validContainers.size} containers")
+                         } else {
+                             Log.d("AppViewModel", "No playlist change detected → skip UI update")
+                         }
+                         updateScreenMode()
+                     }
+
+                 }
+                 else {
+                     Log.d("AppViewModel", "📱 No stored playlist found or download not completed")
+                     Log.d("AppViewModel", "   - Stored config: ${storedConfig != null}")
+                     Log.d("AppViewModel", "   - Download status: $downloadStatus")
+
+                    /* // Clear any invalid stored data
+                     if (storedConfig != null && !downloadStatus) {
+                         Log.d("AppViewModel", "🧹 Clearing incomplete Schedule playlist data")
+                         sharedPreferencesManager.clearPlaylistData(context)
+                     }*/
+
+                    /* _uiState.update { it.copy(
+                         isPlaylistMode = false,
+                         playerContainers = emptyList()
+                     ) }*/
+                 }
+
+             }
+             catch (e: Exception){
+                 e.printStackTrace()
+             }
+         }
+     }
     fun loadScheduleJsonPlaylistFromStorage(context: Context) {
         viewModelScope.launch {
             try {
@@ -1059,20 +1156,20 @@ class AppViewModel @Inject constructor(
                     }
                 }
                 else {
-                    Log.d("AppViewModel", "📱 No stored playlist found or download not completed")
-                    Log.d("AppViewModel", "   - Stored config: ${storedConfig != null}")
-                    Log.d("AppViewModel", "   - Download status: $downloadStatus")
+                    Log.d("AppViewModel", "📱 ScheduleNo stored playlist found or download not completed")
+                    Log.d("AppViewModel", "  Schedule  - Stored config: ${storedConfig != null}")
+                    Log.d("AppViewModel", "   Schedule- Download status: $downloadStatus")
 
                     // Clear any invalid stored data
-                    if (storedConfig != null && !downloadStatus) {
+                  /*  if (storedConfig != null && !downloadStatus) {
                         Log.d("AppViewModel", "🧹 Clearing incomplete Schedule playlist data")
-                        sharedPreferencesManager.clearPlaylistData(context)
+                        sharedPreferencesManager.clearSchedulePlaylistData(context)
                     }
-
-                    _uiState.update { it.copy(
+*/
+                    /*_uiState.update { it.copy(
                         isPlaylistMode = false,
                         playerContainers = emptyList()
-                    ) }
+                    ) }*/
                 }
 
             } catch (e: Exception) {

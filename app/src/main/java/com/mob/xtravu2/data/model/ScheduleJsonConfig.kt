@@ -2,6 +2,7 @@ package com.mob.xtravu2.data.model
 
 import android.annotation.SuppressLint
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 
 @SuppressLint("UnsafeOptInUsageError")
 @Serializable
@@ -15,11 +16,11 @@ data class ScheduleJsonConfig(val id: Int = 0,
 @SuppressLint("UnsafeOptInUsageError")
 @Serializable
 data class ScheduleJson(
-                       val schedule_id: String,
-                       val schedule_name:String,
-                       val priority_order: Int,
-                       val events : List<Event>,
-                       val isPlaying : Boolean)
+    val schedule_id: String,
+    val schedule_name:String,
+    val priority_order: Int,
+    var isPlaying : Boolean=false,
+    val events : List<Event>)
 
 @SuppressLint("UnsafeOptInUsageError")
 @Serializable
@@ -32,7 +33,7 @@ data class Event(
     val repeated: String="",
     val priority_order: Int,
     val playlist_content: PlaylistContent,
-    val isPlaying : Boolean
+    var isPlaying : Boolean=false
 )
 
 @SuppressLint("UnsafeOptInUsageError")
