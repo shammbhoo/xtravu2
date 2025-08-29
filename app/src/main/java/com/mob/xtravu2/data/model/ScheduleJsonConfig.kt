@@ -9,7 +9,6 @@ data class ScheduleJsonConfig(val id: Int = 0,
                               val created_at: String,
                               val device_id: String,
                               val schedule_json_timestamp: String,
-                              val schedule_state_update_timestamp: String,
                               val schedule_json: List<ScheduleJson>)
 
 
@@ -30,7 +29,7 @@ data class Event(
     val start_time: String,
     val playlist_id: String,
     val playlist_name: String,
-    val repeated: String,
+    val repeated: String="",
     val priority_order: Int,
     val playlist_content: PlaylistContent,
     val isPlaying : Boolean

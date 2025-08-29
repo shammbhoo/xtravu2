@@ -342,21 +342,21 @@ class AppViewModel @Inject constructor(
         // Cancel any existing subscription first
         viewModelScope.launch {
             try {
-                println("Starting subscription to playlist changes for: $deviceId")
-                Log.d("AppViewModel", "Starting subscription to playlist changes for: $deviceId")
+                println("Starting Schedule subscription to playlist changes for: $deviceId")
+                Log.d("AppViewModel", "Starting Schedule subscription to playlist changes for: $deviceId")
 
                 // Set subscription as active
                 _uiState.update { it.copy(isSubscriptionActive = true) }
 
                 // Use the subscription method that listens to device changes
-                Log.d("AppViewModel", "About to collect from subscription flow...")
+                Log.d("AppViewModel", "About to collect from Schedule subscription flow...")
                 authUseCase.subscribeToCheckScheduleJsonUpdate(deviceId).collect { scheduleJsonConfig ->
                     println("Received playlist update: $scheduleJsonConfig")
-                    Log.d("AppViewModel", "COLLECT: Received playlist update: $scheduleJsonConfig")
+                    Log.d("AppViewModel", "COLLECT: Received Schedule Json list update: $scheduleJsonConfig")
 
                     // Update UI state with device information
                     if (scheduleJsonConfig!=null){
-                        println("Device data::$scheduleJsonConfig")
+                        println("C$scheduleJsonConfig")
                         // Check if playlist has been updated by comparing timestamps
                         val newTimestamp = scheduleJsonConfig.schedule_json_timestamp ?: ""
                         val storedTimestamp = sharedPreferencesManager?.getStringData(context, "schedule_json_timestamp") ?: ""
@@ -426,6 +426,11 @@ class AppViewModel @Inject constructor(
         }
     }
 
+    fun stopDeviceSubscriptionSchedule(){
+        viewModelScope.launch{
+            authUseCase.stopDeviceSubscriptionSchedule()
+        }
+    }
 
 
     private fun getPlaylistDataFromScheduleJsonData(
@@ -966,6 +971,9 @@ class AppViewModel @Inject constructor(
                             playerContainers = emptyList()
                         ) }
                     }
+
+                    Log.d("AppViewModel", "🎬 Successfully loaded playlist Files :: "+ Gson().toJson(storedConfig))
+
                 }
                 else {
                     Log.d("AppViewModel", "📱 No stored playlist found or download not completed")
@@ -1010,7 +1018,7 @@ class AppViewModel @Inject constructor(
                 val storedConfig = sharedPreferencesManager.getScheduleJsonConfig(context)
                 val downloadStatus = sharedPreferencesManager.getDownloadStatus(context)
 
-                Log.d("AppViewModel", "📱 SharedPreferences check - Config: ${storedConfig != null}, Download: $downloadStatus")
+                Log.d("AppViewModel", "📱 Schedule SharedPreferences check - Config: ${storedConfig != null}, Download: $downloadStatus")
 
                 if (storedConfig != null && downloadStatus) {
                     Log.d("AppViewModel", "✅ Found stored Schedule Json with ${storedConfig.schedule_json.size} containers")
@@ -1039,9 +1047,9 @@ class AppViewModel @Inject constructor(
                         ) }
 
                         Log.d("AppViewModel", "🎬 Successfully loaded playlist from storage with ${validContainers.size} containers")
-
+                        Log.d("AppViewModel", "🎬 Successfully loaded Schedule Json Files :: "+ Gson().toJson(storedConfig))
                         // Update screen mode automatically
-                        updateScreenMode()
+                       // updateScreenMode()
                     } else {
                         Log.w("AppViewModel", "No valid containers found in stored playlist")
                         _uiState.update { it.copy(
@@ -1136,6 +1144,7 @@ class AppViewModel @Inject constructor(
                 
                 if (success) {
                     // Save playlist config to SharedPreferences
+                    println("Schedule Json Cofige file::$config")
                     sharedPreferencesManager.saveScheduleJsonConfig(context, config)
                     sharedPreferencesManager.saveDownloadStatus(context, true)
                     
@@ -1151,14 +1160,15 @@ class AppViewModel @Inject constructor(
                 } else {
                     _uiState.update { it.copy(
                         isDownloading = false,
-                        error = "Failed to download playlist files"
+                        error = "Failed to download Schedule Jsons files"
                     ) }
                 }
                 
             } catch (e: Exception) {
+                e.printStackTrace()
                 _uiState.update { it.copy(
                     isDownloading = false,
-                    error = "Download error: ${e.message}"
+                    error = "Download Schedule Jsons error: ${e.message}"
                 ) }
             }
         }
@@ -1208,21 +1218,21 @@ class AppViewModel @Inject constructor(
         
         viewModelScope.launch {
             try {
-                val downloadDir = fileDownloadManager.getDownloadDirectory(context)
+                val downloadDir = fileDownloadManager.getScheduleDownloadDirectory(context)
                 val updatedConfig = updateScheduleJsonPlaylistWithLocalPaths(config, downloadDir)
                 
                 // Log playlist details for debugging
                 updatedConfig.schedule_json.forEachIndexed { index, container ->
                     Log.d("AppViewModel", "Updated Container $index: Schedule Events size = ${container.events?.size ?: "null"}")
                     if (container.events.isNullOrEmpty()) {
-                        Log.w("AppViewModel", "Updated Container $index has null or empty playlist!")
+                        Log.w("AppViewModel", "Updated Schedule Container $index has null or empty Schedule Jsons!")
                     }
                 }
                 
                 val validEventContainers = updatedConfig.schedule_json.filterNotNull().filter { container ->
                     container.events?.isNotEmpty() == true
                 }
-                Log.d("AppViewModel", "Updated filtered containers: ${validEventContainers.size} out of ${updatedConfig.schedule_json.size}")
+                Log.d("AppViewModel", "Schedule Updated filtered containers: ${validEventContainers.size} out of ${updatedConfig.schedule_json.size}")
                 
                 _uiState.update { it.copy(
                     playlistScheduleJsonConfig = updatedConfig,
@@ -1230,16 +1240,18 @@ class AppViewModel @Inject constructor(
                     isPlaylistMode = true
                 ) }
                 
-                Log.d("AppViewModel", "🎬 DOWNLOAD COMPLETED! Ready to play content with ${validEventContainers.size} containers")
+                Log.d("AppViewModel", "🎬 Schedule DOWNLOAD COMPLETED! Ready to play content with ${validEventContainers.size} containers")
                 
                 // Update screen mode automatically
-                updateScreenMode()
+               // updateScreenMode()
                 
                 // Save updated config to SharedPreferences
                 sharedPreferencesManager.saveScheduleJsonConfig(context, updatedConfig)
+
                 
             } catch (e: Exception) {
-                _uiState.update { it.copy(error = "Error updating playlist paths: ${e.message}") }
+                e.printStackTrace()
+                _uiState.update { it.copy(error = "Schedule Error updating playlist paths: ${e.message}") }
             }
         }
     }
@@ -1248,7 +1260,7 @@ class AppViewModel @Inject constructor(
         downloadDir: File?
     ): ScheduleJsonConfig {
         if (downloadDir == null) return config
-
+        println("ScheduleJsonConfig Data::$config")
         val updatedScheduleJsonPlaylist = config.schedule_json.map { scheduleJson ->
             val updatedEvents = scheduleJson.events.map { event ->
                 val updatedSchedulePlaylist = event.playlist_content.playlist.map { item ->
@@ -1268,17 +1280,18 @@ class AppViewModel @Inject constructor(
                         else -> item
                     }
                 }
-                // ✅ return updated Event (not just PlaylistContent)
+                println("updatedSchedulePlaylist::$updatedSchedulePlaylist")
+                // ✅ return updated Event with all required parameters
                 event.copy(
                     playlist_content = event.playlist_content.copy(
                         playlist = updatedSchedulePlaylist
-                    )
+                    ),
+                    repeated = event.repeated ?: "" // Provide default value if null
                 )
             }
             // ✅ return updated ScheduleJson with updated events
             scheduleJson.copy(events = updatedEvents)
         }
-
         return config.copy(schedule_json = updatedScheduleJsonPlaylist)
     }
 

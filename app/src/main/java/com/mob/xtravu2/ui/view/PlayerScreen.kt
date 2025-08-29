@@ -302,11 +302,19 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
     }
     LaunchedEffect(deviceId) {
         if (deviceId.isNotEmpty()) {
-            Log.d("SinglePlayerModeScreen", "Starting subscription for device: $deviceId")
+            Log.d("SinglePlayerModeScreen", "Starting subscription for Schedule Json: $deviceId")
             viewModel.subscribeToCheckScheduleJsonUpdate(context, deviceId)
         } else {
             Log.w("SinglePlayerModeScreen", "Device ID is empty, cannot subscribe")
         }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            viewModel.stopDeviceSubscriptionSchedule()
+        }
+    }
+    LaunchedEffect(key1 = Unit) {
+
     }
 
     // Debug: Log download state changes

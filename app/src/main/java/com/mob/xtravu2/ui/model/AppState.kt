@@ -40,7 +40,7 @@ data class AppState(
 )
 
 enum class Screen {
-    Splash, OnBoarding,Activation, Player, Settings
+    Splash, OnBoarding, Player, Settings
 }
 
 // Constants

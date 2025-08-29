@@ -32,7 +32,7 @@ class SupabaseRepository @Inject constructor(
 ) {
     private var deviceChannel: RealtimeChannel? = null
 
-
+    private var deviceChannelForSchedule: RealtimeChannel? = null
     suspend fun signOut(): Result<Unit> {
         return try {
             supabaseConfig.auth.signOut()
@@ -356,6 +356,13 @@ class SupabaseRepository @Inject constructor(
         }
     }
 
+    suspend fun stopDeviceSubscriptionForSchedule() {
+        deviceChannelForSchedule?.let {
+            it.unsubscribe()
+            supabaseConfig.realtime.removeChannel(it)
+            deviceChannelForSchedule = null
+        }
+    }
 
 
     suspend fun getPlaylistChangeData(playlist_id: String): Result<PlaylistData?> {
@@ -406,6 +413,7 @@ class SupabaseRepository @Inject constructor(
         }
     }
     fun subscribeToCheckScheduleJsonUpdate(deviceId: String): Flow<ScheduleJsonConfig> {
+        println("schedule DeviceId::$deviceId")
         return flow {
             while (true) {
                 try {
@@ -413,21 +421,23 @@ class SupabaseRepository @Inject constructor(
                     supabaseConfig.realtime.connect()
 
                     // Remove previous channel if exists
-                    deviceChannel?.let {
+                    deviceChannelForSchedule?.let {
                         it.unsubscribe()
                         supabaseConfig.realtime.removeChannel(it)
                     }
 
                     val channel = supabaseConfig.realtime.channel("realtime:public:schedule_json")
-                    deviceChannel = channel
+                    deviceChannelForSchedule = channel
 
-
+                    println("schedule channel name::realtime:public:schedule_json")
                     val flow = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
                         table = "schedule_json"
                         filter = "device_id=eq.$deviceId"
                     }
                         .filter { action ->
+                            println("schedule action:$action")
                             action is PostgresAction.Insert || action is PostgresAction.Update
+
                         }
                         .map { action ->
                             val record = when (action) {
@@ -435,7 +445,7 @@ class SupabaseRepository @Inject constructor(
                                 is PostgresAction.Update -> action.record
                                 else -> emptyMap()
                             }
-
+                            println("schedule record::$record")
                             if (record.isEmpty()) {
                                 Log.w("SupabaseRepository", "Empty record received")
                             }
@@ -446,15 +456,16 @@ class SupabaseRepository @Inject constructor(
 
                     // Subscribe to channel
                     channel.subscribe(blockUntilSubscribed = true)
-                    Log.d("SupabaseRepository", "Channel subscribed successfully")
+                    Log.d("SupabaseRepository", "Schedule Channel subscribed successfully")
 
                     // Emit values until something fails
                     emitAll(flow)
 
                 } catch (e: Exception) {
-                    Log.e("SupabaseRepository", "Realtime subscription failed: ${e.message}", e)
+                    e.printStackTrace()
+                    Log.e("SupabaseRepository", "Realtime Schedule subscription failed: ${e.message}", e)
                     delay(5000) // wait 5s before retry
-                    Log.d("SupabaseRepository", "Retrying subscription...")
+                    Log.d("SupabaseRepository", "Schedule Retrying subscription...")
                 }
             }
         }
