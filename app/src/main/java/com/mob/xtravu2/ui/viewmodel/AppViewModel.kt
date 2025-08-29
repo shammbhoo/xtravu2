@@ -1014,8 +1014,8 @@ class AppViewModel @Inject constructor(
     fun startPeriodicLocalStorageCheck(context: Context) {
         viewModelScope.launch {
             while (isActive) {
-                delay(5000) // check every 5 seconds
                 loadLocalStorageDataFromScheduleOrPlaylist(context)
+                delay(5000) // check every 5 seconds
             }
         }
     }
