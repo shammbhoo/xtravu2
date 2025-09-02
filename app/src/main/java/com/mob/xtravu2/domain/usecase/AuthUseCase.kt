@@ -56,8 +56,8 @@ class AuthUseCase @Inject constructor(
         supabaseRepository.stopDeviceSubscriptionForSchedule()
     }
 
-    suspend fun subscribeToCheckScheduleJsonUpdate(deviceId: String) : Flow<ScheduleJsonConfig?>{
-        return supabaseRepository.subscribeToCheckScheduleJsonUpdate(deviceId)
+    suspend fun subscribeToCheckScheduleJsonUpdate(deviceId: String) : Flow<SupabaseRepository.ScheduleChange?>{
+        return supabaseRepository.subscribeToCheckScheduleJsonUpdated(deviceId)
     }
 
 

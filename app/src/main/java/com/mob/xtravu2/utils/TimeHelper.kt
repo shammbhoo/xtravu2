@@ -6,6 +6,61 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
+fun getNextOccurrence(dateTimeStr: String, repeated: String?): String {
+    val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.getDefault())
+    val calendar = Calendar.getInstance()
+
+    // Parse the passed datetime
+    val date = sdf.parse(dateTimeStr) ?: return dateTimeStr
+    calendar.time = date
+
+    if (repeated.isNullOrBlank()) {
+        return sdf.format(calendar.time)
+    }
+
+    when (repeated.lowercase()) {
+        "none" -> {
+            sdf.format(calendar.time)
+        }
+        "daily" -> {
+            calendar.add(Calendar.DAY_OF_MONTH, 1)
+        }
+        "weekdays" -> {
+            while (true) {
+                calendar.add(Calendar.DAY_OF_MONTH, 1)
+                val dayOfWeek = calendar.get(Calendar.DAY_OF_WEEK)
+                if (dayOfWeek != Calendar.SATURDAY && dayOfWeek != Calendar.SUNDAY) {
+                    break
+                }
+            }
+        }
+        "weekends" -> {
+            while (true) {
+                calendar.add(Calendar.DAY_OF_MONTH, 1)
+                val dayOfWeek = calendar.get(Calendar.DAY_OF_WEEK)
+                if (dayOfWeek == Calendar.SATURDAY || dayOfWeek == Calendar.SUNDAY) {
+                    break
+                }
+            }
+        }
+
+        "weekly" -> {
+            calendar.add(Calendar.WEEK_OF_YEAR, 1)
+        }
+
+        "monthly" -> {
+            calendar.add(Calendar.MONTH, 1)
+        }
+
+        "yearly" -> {
+            calendar.add(Calendar.YEAR, 1)
+        }
+    }
+
+    return sdf.format(calendar.time)
+}
+
+
 fun parseToLocalDateTime(dateTimeStr: String): Calendar {
     // Input format: 2025-08-29T14:28:00+00:00
     val inputFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.getDefault())
@@ -36,4 +91,9 @@ fun isEventCompleted(startTime: String, endTime: String): Boolean {
     val now = Date() // current local time
 
     return now.after(endDate) // true if current time is past the end time
+}
+fun getTime(dateTime:String,filterTxt:String): String{
+    var dateTime=""
+
+    return dateTime
 }

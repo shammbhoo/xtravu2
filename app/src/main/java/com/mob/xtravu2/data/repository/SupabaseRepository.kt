@@ -50,7 +50,7 @@ class SupabaseRepository @Inject constructor(
             // Try upsert first
             val response = supabaseConfig.database
                 .from("telemetry_data")
-                .upsert(deviceTelemetry)
+                .insert(deviceTelemetry)
 
             Log.d("SupabaseRepository", "Telemetry data upsert successful")
 
@@ -59,6 +59,8 @@ class SupabaseRepository @Inject constructor(
             Result.success(deviceTelemetry)
 
         } catch (e: Exception) {
+            e.printStackTrace()
+
             Log.e("SupabaseRepository", "Upsert failed, trying insert: ${e.message}", e)
 
             try {
@@ -574,5 +576,201 @@ class SupabaseRepository @Inject constructor(
             Log.e("SupabaseRepository", "Error in subscribeToDeviceChanges: ${e.message}", e)
             throw e
         }
+    }
+    suspend fun getSubscribePlaylistChangedData(playlist_id: String): Flow<PlaylistChange> {
+        Log.d("SupabaseRepository", "Starting subscription to playlist changes for playlistId: $playlist_id")
+
+        try {
+            // Connect first
+            supabaseConfig.realtime.connect()
+            Log.d("SupabaseRepository", "Realtime connection established")
+
+            val channel: RealtimeChannel = supabaseConfig.realtime.channel("playlist")
+            Log.d("SupabaseRepository", "Channel created: playlist")
+
+            val gson = Gson()
+
+            val flow = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
+                table = "playlist"
+                filter = "playlist_id=eq.$playlist_id"
+            }
+                .filter { action ->
+                    action is PostgresAction.Insert ||
+                            action is PostgresAction.Update ||
+                            action is PostgresAction.Delete
+                }
+                .map { action ->
+                    when (action) {
+                        is PostgresAction.Insert -> {
+                            Log.d("SupabaseRepository", "Insert action: ${action.record}")
+                            val data = gson.fromJson(gson.toJson(action.record), PlaylistData::class.java)
+                            PlaylistChange.Insert(data)
+                        }
+                        is PostgresAction.Update -> {
+                            Log.d("SupabaseRepository", "Update action: ${action.record}")
+                            val data = gson.fromJson(gson.toJson(action.record), PlaylistData::class.java)
+                            PlaylistChange.Update(data)
+                        }
+                        is PostgresAction.Delete -> {
+                            Log.d("SupabaseRepository", "Delete action: ${action.oldRecord}")
+                            val data = gson.fromJson(gson.toJson(action.oldRecord), PlaylistData::class.java)
+                            PlaylistChange.Delete(data)
+                        }
+                        else -> throw Exception("Unhandled action type: ${action.javaClass.simpleName}")
+                    }
+                }
+
+            // Subscribe after creating flow
+            channel.subscribe(blockUntilSubscribed = true)
+            Log.d("SupabaseRepository", "Channel subscribed successfully")
+
+            return flow
+
+        } catch (e: Exception) {
+            Log.e("SupabaseRepository", "Error in subscribeToPlaylistChanges: ${e.message}", e)
+            throw e
+        }
+    }
+
+    sealed class ScheduleChange {
+        data class Insert(val data: ScheduleJsonConfig) : ScheduleChange()
+        data class Update(val data: ScheduleJsonConfig) : ScheduleChange()
+        data class Delete(val oldData: ScheduleJsonConfig) : ScheduleChange()
+    }
+    fun subscribeToCheckScheduleJsonUpdated(deviceId: String): Flow<ScheduleChange> {
+        println("schedule DeviceId::$deviceId")
+        return flow {
+            while (true) {
+                try {
+                    // Ensure realtime connection
+                    supabaseConfig.realtime.connect()
+
+                    // Remove previous channel if exists
+                    deviceChannelForSchedule?.let {
+                        it.unsubscribe()
+                        supabaseConfig.realtime.removeChannel(it)
+                    }
+
+                    val channel = supabaseConfig.realtime.channel("realtime:public:schedule_json")
+                    deviceChannelForSchedule = channel
+
+                    println("schedule channel name::realtime:public:schedule_json")
+
+                    val gson = Gson()
+
+                    val flow = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
+                        table = "schedule_json"
+                        filter = "device_id=eq.$deviceId"
+                    }
+                        .filter { action ->
+                            println("schedule action:$action")
+                            action is PostgresAction.Insert ||
+                                    action is PostgresAction.Update ||
+                                    action is PostgresAction.Delete
+                        }
+                        .map { action ->
+                            println("map schedule action:$action")
+
+                            when (action) {
+                                is PostgresAction.Update -> {
+                                    println("Update detected, fetching full data for device: $deviceId")
+                                    try {
+                                        val fullData = getScheduleJsonTable(deviceId)
+                                        if (fullData.isSuccess && fullData.getOrNull() != null) {
+                                            println("Successfully fetched full schedule data: ${fullData.getOrNull()}")
+                                            ScheduleChange.Update(fullData.getOrNull()!!)
+                                        } else {
+                                            throw Exception("Failed to fetch updated schedule data: ${fullData.exceptionOrNull()?.message}")
+                                        }
+                                    } catch (e: Exception) {
+                                        Log.e("SupabaseRepository", "Error fetching full schedule data: ${e.message}", e)
+                                        throw e
+                                    }
+                                }
+
+                                is PostgresAction.Insert -> {
+                                    val record = action.record
+                                    println("Insert detected, parsing record: $record")
+
+                                    if (record.isEmpty()) {
+                                        throw Exception("Empty record received from Supabase for insert")
+                                    }
+
+                                    try {
+                                        val jsonString = gson.toJson(record)
+                                        Log.d("SupabaseRepository", "JSON string created for insert: $jsonString")
+
+                                        val scheduleData: ScheduleJsonConfig =
+                                            gson.fromJson(jsonString, ScheduleJsonConfig::class.java)
+                                        ScheduleChange.Insert(scheduleData)
+                                    } catch (e: Exception) {
+                                        Log.e("SupabaseRepository", "Error parsing insert record: ${e.message}", e)
+                                        throw e
+                                    }
+                                }
+
+                                is PostgresAction.Delete -> {
+                                    val oldRecord = action.oldRecord
+                                    Log.d("SupabaseRepository", "Delete detected, old record: $oldRecord")
+
+                                    if (oldRecord.isEmpty()) {
+                                        throw Exception("Empty oldRecord received for delete")
+                                    }
+
+                                    try {
+                                        val normalized = normalizeSupabaseRecord(oldRecord)
+                                        val jsonString = gson.toJson(normalized)
+                                        Log.d("SupabaseRepository", "Normalized JSON string for delete: $jsonString")
+
+                                        val scheduleData: ScheduleJsonConfig =
+                                            gson.fromJson(jsonString, ScheduleJsonConfig::class.java)
+
+                                        ScheduleChange.Delete(scheduleData)
+                                    } catch (e: Exception) {
+                                        Log.e("SupabaseRepository", "Error parsing delete record: ${e.message}", e)
+                                        throw e
+                                    }
+                                }
+
+
+
+                                else -> throw Exception("Unsupported action type: ${action.javaClass.simpleName}")
+                            }
+                        }
+
+                    // Subscribe to channel
+                    channel.subscribe(blockUntilSubscribed = true)
+                    Log.d("SupabaseRepository", "Schedule Channel subscribed successfully")
+
+                    emitAll(flow)
+
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                    Log.e("SupabaseRepository", "Realtime Schedule subscription failed: ${e.message}", e)
+                    delay(5000) // wait 5s before retry
+                    Log.d("SupabaseRepository", "Schedule Retrying subscription...")
+                }
+            }
+        }
+    }
+    private fun normalizeSupabaseRecord(record: Map<String, Any?>): Map<String, Any?> {
+        return record.mapValues { (_, value) ->
+            when (value) {
+                is Map<*, *> -> {
+                    // if Supabase sends {"content":"xyz","isString":true}
+                    if (value.containsKey("content")) {
+                        value["content"]
+                    } else {
+                        value // leave it as is
+                    }
+                }
+                else -> value
+            }
+        }
+    }
+    sealed class PlaylistChange {
+        data class Insert(val data: PlaylistData) : PlaylistChange()
+        data class Update(val data: PlaylistData) : PlaylistChange()
+        data class Delete(val oldData: PlaylistData) : PlaylistChange()
     }
 }
