@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -79,6 +80,7 @@ fun PlayerContainer(
 ) {
     var currentIndex by remember { mutableStateOf(0) }
     var playbackJob by remember { mutableStateOf<Job?>(null) }
+    var restartCycle by remember { mutableStateOf(0) } // Track restart cycles
     val scope = rememberCoroutineScope()
     
     // Ensure currentIndex is always within bounds
@@ -101,15 +103,30 @@ fun PlayerContainer(
         
         val item = container.playlist.getOrNull(currentIndex) ?: return
         
+        // Debug logging
+        println("🎬 Playing item: ${item.name} (${item.type}) at index $currentIndex, duration: ${item.duration}s, playlist size: ${container.playlist.size}")
+        
         playbackJob = scope.launch {
             val delayDuration = (item.duration.toDoubleOrNull() ?: 5.0) * 1000
+            println("⏱️ Waiting ${delayDuration}ms for item: ${item.name}")
             delay(delayDuration.toLong())
             
-            // Safely increment index with bounds checking
-            currentIndex = if (currentIndex + 1 < container.playlist.size) {
-                currentIndex + 1
+            // For single item playlist, restart the same item (index 0)
+            // For multiple items, move to next item or loop back to start
+            if (container.playlist.size == 1) {
+                // Single item playlist - restart the same item
+                println("🔄 Single item playlist - restarting item: ${item.name}")
+                currentIndex = 0
+                restartCycle++ // Increment restart cycle to force video recreation
             } else {
-                0
+                // Multiple items - move to next or loop back
+                val nextIndex = if (currentIndex + 1 < container.playlist.size) {
+                    currentIndex + 1
+                } else {
+                    0
+                }
+                println("➡️ Moving from index $currentIndex to $nextIndex")
+                currentIndex = nextIndex
             }
             
             playNextItem()
@@ -160,7 +177,7 @@ fun PlayerContainer(
             currentItem?.let { item ->
                 when (item.type.toPlaylistItemType()) {
                     PlaylistItemType.IMAGE -> ImagePlayer(item = item)
-                    PlaylistItemType.VIDEO -> VideoPlayer(item = item)
+                    PlaylistItemType.VIDEO -> VideoPlayer(item = item, restartKey = restartCycle)
                     PlaylistItemType.WEBPAGE -> WebPagePlayer(item = item)
                     PlaylistItemType.HTMLPACKAGE -> HtmlPackagePlayer(item = item)
                 }
@@ -180,28 +197,37 @@ fun ImagePlayer(item: PlaylistItem) {
 }
 
 @Composable
-fun VideoPlayer(item: PlaylistItem) {
+fun VideoPlayer(item: PlaylistItem, restartKey: Int = 0) {
     val context = LocalContext.current
     
-    AndroidView(
-        factory = { context ->
-            android.widget.VideoView(context).apply {
-                layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-                setVideoPath(item.url)
-                setOnPreparedListener { mediaPlayer ->
-                    mediaPlayer.isLooping = false
-                    mediaPlayer.start()
+    // Use key() modifier to force recomposition when restartKey changes
+    key(restartKey) {
+        AndroidView(
+            factory = { context ->
+                android.widget.VideoView(context).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    setVideoPath(item.url)
+                    setOnPreparedListener { mediaPlayer ->
+                        mediaPlayer.isLooping = false
+                        mediaPlayer.start()
+                        println("🎥 Video started: ${item.name} (restart key: $restartKey)")
+                    }
+                    setOnCompletionListener {
+                        println("🎥 Video completed: ${item.name}")
+                        // Video completed, will be handled by the timer
+                    }
+                    setOnErrorListener { _, what, extra ->
+                        println("🎥 Video error: ${item.name}, what: $what, extra: $extra")
+                        false
+                    }
                 }
-                setOnCompletionListener {
-                    // Video completed, will be handled by the timer
-                }
-            }
-        },
-        modifier = Modifier.fillMaxSize()
-    )
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+    }
 }
 
 @Composable
