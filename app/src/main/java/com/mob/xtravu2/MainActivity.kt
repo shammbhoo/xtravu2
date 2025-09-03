@@ -125,6 +125,39 @@ class MainActivity : ComponentActivity() {
                 }
                 return true
             }
+            KeyEvent.KEYCODE_BACK -> {
+                // Handle back button press
+                if (::appViewModel.isInitialized) {
+                    val currentScreen = appViewModel.uiState.value.screen
+                    Log.d("MainActivity", "Back button pressed, current screen: $currentScreen")
+                    
+                    when (currentScreen) {
+                        Screen.Settings -> {
+                            // Navigate back from Settings to previous screen
+                            appViewModel.goBackFromSettings()
+                            Log.d("MainActivity", "Navigating back from Settings")
+                            return true
+                        }
+                        Screen.Player -> {
+                            // In Player screen, back button should close the app
+                            Log.d("MainActivity", "Back button in Player - closing app")
+                            finish()
+                            return true
+                        }
+                        Screen.OnBoarding -> {
+                            // In OnBoarding, back button should close the app
+                            Log.d("MainActivity", "Back button in OnBoarding - closing app")
+                            finish()
+                            return true
+                        }
+                        else -> {
+                            // For other screens, use default behavior
+                            return super.onKeyDown(keyCode, event)
+                        }
+                    }
+                }
+                return super.onKeyDown(keyCode, event)
+            }
         }
         return super.onKeyDown(keyCode, event)
     }

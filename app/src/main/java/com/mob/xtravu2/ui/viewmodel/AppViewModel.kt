@@ -1920,9 +1920,16 @@ class AppViewModel @Inject constructor(
     /**
      * Automatically determines and sets the appropriate screen mode based on current state
      * This method is called when the app state changes to ensure proper mode switching
+     * Note: Does not override the current screen if user is in Settings
      */
     private fun updateScreenMode() {
         val currentState = _uiState.value
+        
+        // Don't override screen if user is currently in Settings
+        if (currentState.screen == Screen.Settings) {
+            Log.d("AppViewModel", "🔄 Skipping screen mode update - user is in Settings")
+            return
+        }
         
         when {
             // If we have a valid playlist and download is completed, use playlist mode
