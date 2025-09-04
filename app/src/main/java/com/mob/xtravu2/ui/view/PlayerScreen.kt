@@ -29,7 +29,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -109,6 +112,7 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
     // State to control settings button visibility
     var showSettingsButton by remember { mutableStateOf(false) }
     var settingsButtonTimeoutJob by remember { mutableStateOf<Job?>(null) }
+    var shouldAutoClickSettings by remember { mutableStateOf(false) }
     
     // Function to show settings button temporarily
     fun showSettingsButtonTemporarily() {
@@ -125,11 +129,34 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
 
     // Listen to remote navigation events from AppViewModel
     val remoteNavigationTriggered = viewModel.remoteNavigationTriggered.collectAsState().value
+    val remoteNavigationKeyType = viewModel.remoteNavigationKeyType.collectAsState().value
     
     // Handle remote navigation events from AppViewModel
-    LaunchedEffect(remoteNavigationTriggered) {
+    LaunchedEffect(remoteNavigationTriggered, remoteNavigationKeyType) {
+        Log.d("PlaylistModeScreen", "LaunchedEffect triggered - remoteNavigationTriggered: $remoteNavigationTriggered, keyType: $remoteNavigationKeyType")
         if (remoteNavigationTriggered) {
+            Log.d("PlaylistModeScreen", "Remote navigation detected, showing settings button")
+            
+            // Only auto-click if OK button (DPAD_CENTER) was pressed
+            if (remoteNavigationKeyType == "DPAD_CENTER") {
+                Log.d("PlaylistModeScreen", "OK button pressed - will auto-click settings")
+                shouldAutoClickSettings = true
+            } else {
+                Log.d("PlaylistModeScreen", "Navigation key pressed (${remoteNavigationKeyType}) - will only show settings button")
+                shouldAutoClickSettings = false
+            }
+            
             showSettingsButtonTemporarily()
+        }
+    }
+    
+    // Auto-click settings button when it becomes visible and auto-click flag is set
+    LaunchedEffect(showSettingsButton, shouldAutoClickSettings) {
+        if (showSettingsButton && shouldAutoClickSettings) {
+            Log.d("PlaylistModeScreen", "Auto-clicking settings button")
+            delay(100) // Small delay to ensure button is fully rendered
+            viewModel.navigateToSettings()
+            shouldAutoClickSettings = false // Reset flag
         }
     }
     
@@ -304,13 +331,13 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
             viewModel.stopDeviceSubscription()
         }
     }
-    LaunchedEffect(deviceId) {
-        if (deviceId.isNotEmpty() && state.isAuthenticated) {
+    LaunchedEffect(deviceId,state.isAuthenticated) {
+        if (deviceId.isNotEmpty()) {
             viewModel.getScheduleJsonPlaylist(context,deviceId)
         }
     }
 
-    LaunchedEffect(deviceId) {
+    LaunchedEffect(deviceId,state.isAuthenticated) {
         if (deviceId.isNotEmpty()) {
             Log.d("SinglePlayerModeScreen", "Starting subscription for Schedule Json: $deviceId")
             viewModel.subscribeToCheckScheduleJsonUpdate(context, deviceId)
@@ -318,14 +345,12 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
             Log.w("SinglePlayerModeScreen", "Device ID is empty, cannot subscribe")
         }
     }
-    DisposableEffect(Unit) {
+    DisposableEffect(state.isAuthenticated) {
         onDispose {
             viewModel.stopDeviceSubscriptionSchedule()
         }
     }
-    LaunchedEffect(key1 = Unit) {
 
-    }
 
     // Debug: Log download state changes
     LaunchedEffect(state.isDownloading, state.downloadCompleted, state.downloadProgress) {
@@ -339,21 +364,6 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onTap = {
-                        // Re-enable immersive mode on any touch
-                        try {
-                            ImmersiveModeUtils.enableStickyImmersiveMode(activity)
-                        } catch (e: Exception) {
-                            // Log error but don't crash
-                            android.util.Log.e("PlaylistModeScreen", "Error re-enabling immersive mode on touch: ${e.message}")
-                        }
-                        // Show settings button on touch
-                        showSettingsButtonTemporarily()
-                    }
-                )
-            }
     ) {
         
         // Settings button at top-right corner
@@ -373,6 +383,7 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
                     },
                     modifier = Modifier
                         .size(48.dp)
+                        .focusable() // Make button focusable for TV remote navigation
                         .background(
                             color = Color.White.copy(alpha = 0.8f), // Increased opacity
                             shape = CircleShape
@@ -381,7 +392,8 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
                             width = 2.dp,
                             color = Color.White,
                             shape = CircleShape
-                        )
+                        ),
+                    interactionSource = remember { MutableInteractionSource() }
                 ) {
                     Icon(
                         imageVector = Icons.Default.Settings,
@@ -413,7 +425,33 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
                 modifier = Modifier.fillMaxSize()
             )
         }
-        else {
+        
+        // Transparent overlay to capture touch events even when videos are playing
+        // This ensures the settings button can be triggered even during video playback
+        if (state.playerContainers.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onTap = {
+                                // Re-enable immersive mode on any touch
+                                try {
+                                    ImmersiveModeUtils.enableStickyImmersiveMode(activity)
+                                } catch (e: Exception) {
+                                    // Log error but don't crash
+                                    android.util.Log.e("PlaylistModeScreen", "Error re-enabling immersive mode on touch: ${e.message}")
+                                }
+                                // Show settings button on touch
+                                showSettingsButtonTemporarily()
+                            }
+                        )
+                    }
+                    .zIndex(999f) // High z-index to ensure it's above video players
+            )
+        }
+        
+        if (state.playerContainers.isEmpty()) {
             Log.d("PlaylistModeScreen", "No player containers available yet")
             
             // Debug: Add a test button when no containers are available
@@ -429,13 +467,13 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
                     style = MaterialTheme.typography.bodyLarge
                 )
                 
-                Spacer(modifier = Modifier.height(16.dp))
+              //  Spacer(modifier = Modifier.height(16.dp))
                 
 
                 
-                Spacer(modifier = Modifier.height(8.dp))
+              //  Spacer(modifier = Modifier.height(8.dp))
                 
-                Button(
+              /*  Button(
                     onClick = { 
                         Log.d("PlaylistModeScreen", "Checking subscription status")
                         viewModel.checkSubscriptionStatus(deviceId)
@@ -446,16 +484,16 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
                     )
                 ) {
                     Text("Check Status")
-                }
+                }*/
                 // Show any errors
-                state.error?.let { error ->
+               /* state.error?.let { error ->
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = "Error: $error",
                         color = Color.Red,
                         style = MaterialTheme.typography.bodySmall
                     )
-                }
+                }*/
 
             }
         }
@@ -551,7 +589,7 @@ fun DownloadProgressOverlay(
             Spacer(modifier = Modifier.height(16.dp))
             
             // Retry button
-            Button(
+          /*  Button(
                 onClick = onRetry,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Color.Green,
@@ -560,7 +598,7 @@ fun DownloadProgressOverlay(
                 modifier = Modifier.padding(horizontal = 32.dp)
             ) {
                 Text("Retry Download", style = MaterialTheme.typography.bodyMedium)
-            }
+            }*/
             
             // Note about bottom progress bar
             Text(

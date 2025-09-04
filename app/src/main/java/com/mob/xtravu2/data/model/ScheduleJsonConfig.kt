@@ -2,7 +2,6 @@ package com.mob.xtravu2.data.model
 
 import android.annotation.SuppressLint
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonObject
 
 @SuppressLint("UnsafeOptInUsageError")
 @Serializable

@@ -8,12 +8,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.gson.Gson
 import com.mob.xtravu2.XtravuApplication
-import com.mob.xtravu2.data.model.Content
 import com.mob.xtravu2.data.model.DeviceTelemetry
 import com.mob.xtravu2.data.model.Devices
+import com.mob.xtravu2.data.model.PlayerContainer
 import com.mob.xtravu2.data.model.PlaylistConfig
 import com.mob.xtravu2.data.model.PlaylistItem
-import com.mob.xtravu2.data.model.PlayerContainer
 import com.mob.xtravu2.data.model.ScheduleJsonConfig
 import com.mob.xtravu2.data.model.ServerPlaylistConfig
 import com.mob.xtravu2.data.repository.SupabaseRepository
@@ -33,13 +32,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
-
+import org.json.JSONObject
 import java.io.File
 import java.net.URL
 import javax.inject.Inject
-
-import org.json.JSONObject
-import kotlin.fold
 
 @HiltViewModel
 class AppViewModel @Inject constructor(
@@ -60,6 +56,10 @@ class AppViewModel @Inject constructor(
     // Remote navigation state
     private var _remoteNavigationTriggered = MutableStateFlow(false)
     val remoteNavigationTriggered: StateFlow<Boolean> = _remoteNavigationTriggered
+    
+    // Remote navigation key type
+    private var _remoteNavigationKeyType = MutableStateFlow<String?>(null)
+    val remoteNavigationKeyType: StateFlow<String?> = _remoteNavigationKeyType
     
     // Track previous screen for smart back navigation
     private var _previousScreen = MutableStateFlow<Screen?>(null)
@@ -1065,10 +1065,7 @@ class AppViewModel @Inject constructor(
         signOut(context)
     }
 
-    fun clearError() {
-        _uiState.update { it.copy(error = null) }
-    }
-    
+
     /**
      * Clears the "no content" error message and resets to a clean state
      * This can be called when user wants to dismiss the no content message
@@ -1105,64 +1102,9 @@ class AppViewModel @Inject constructor(
         }
     }
     
-    // Clear error when subscription becomes active
-    private fun clearSubscriptionError() {
-        _uiState.update { it.copy(error = null) }
-    }
 
 
 
-    fun playContent(content: Content) {
-        _uiState.update { 
-            it.copy(
-                currentContent = content,
-                isContentPlaying = true
-            )
-        }
-    }
-
-    fun stopContent() {
-        _uiState.update { 
-            it.copy(
-                isContentPlaying = false
-            )
-        }
-    }
-
-    fun goBackToContentSelection() {
-        _uiState.update { 
-            it.copy(
-                currentContent = null,
-                isContentPlaying = false
-            )
-        }
-    }
-
-    fun nextContent() {
-        val currentList = _uiState.value.contentList
-        val currentContent = _uiState.value.currentContent
-        
-        if (currentList.isNotEmpty() && currentContent != null) {
-            val currentIndex = currentList.indexOf(currentContent)
-            val nextIndex = (currentIndex + 1) % currentList.size
-            playContent(currentList[nextIndex])
-        } else if (currentList.isNotEmpty()) {
-            playContent(currentList.first())
-        }
-    }
-
-    fun previousContent() {
-        val currentList = _uiState.value.contentList
-        val currentContent = _uiState.value.currentContent
-        
-        if (currentList.isNotEmpty() && currentContent != null) {
-            val currentIndex = currentList.indexOf(currentContent)
-            val previousIndex = if (currentIndex > 0) currentIndex - 1 else currentList.size - 1
-            playContent(currentList[previousIndex])
-        } else if (currentList.isNotEmpty()) {
-            playContent(currentList.last())
-        }
-    }
 
     private fun loadPlaylist() {
         viewModelScope.launch {
@@ -2164,14 +2106,17 @@ class AppViewModel @Inject constructor(
      * Triggers remote navigation event
      * This is called when remote navigation keys are pressed in MainActivity
      */
-    fun triggerRemoteNavigation() {
+    fun triggerRemoteNavigation(keyType: String = "UNKNOWN") {
+        Log.d("AppViewModel", "Remote navigation triggered - key: $keyType, setting to true")
+        _remoteNavigationKeyType.value = keyType
         _remoteNavigationTriggered.value = true
-        Log.d("AppViewModel", "Remote navigation triggered")
         
-        // Reset after a short delay
+        // Reset after a longer delay to ensure LaunchedEffect has time to process
         viewModelScope.launch {
-            delay(100)
+            delay(500) // Increased from 100ms to 500ms
+            Log.d("AppViewModel", "Remote navigation triggered - resetting to false")
             _remoteNavigationTriggered.value = false
+            _remoteNavigationKeyType.value = null
         }
     }
 

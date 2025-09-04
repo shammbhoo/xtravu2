@@ -223,6 +223,27 @@ fun VideoPlayer(item: PlaylistItem, restartKey: Int = 0) {
                         println("🎥 Video error: ${item.name}, what: $what, extra: $extra")
                         false
                     }
+                    
+                    // Override key handling to allow remote navigation to work
+                    setOnKeyListener { view, keyCode, event ->
+                        android.util.Log.d("VideoPlayer", "🎥 VideoView key event: $keyCode, action: ${event.action}")
+                        when (keyCode) {
+                            android.view.KeyEvent.KEYCODE_DPAD_UP,
+                            android.view.KeyEvent.KEYCODE_DPAD_DOWN,
+                            android.view.KeyEvent.KEYCODE_DPAD_LEFT,
+                            android.view.KeyEvent.KEYCODE_DPAD_RIGHT,
+                            android.view.KeyEvent.KEYCODE_DPAD_CENTER -> {
+                                // Don't consume these keys - let them bubble up to MainActivity
+                                android.util.Log.d("VideoPlayer", "🎯 Not consuming DPAD key: $keyCode")
+                                false
+                            }
+                            else -> {
+                                // Let VideoView handle other keys (like media controls)
+                                android.util.Log.d("VideoPlayer", "🎮 Handling other key: $keyCode")
+                                onKeyDown(keyCode, event)
+                            }
+                        }
+                    }
                 }
             },
             modifier = Modifier.fillMaxSize()
@@ -235,24 +256,45 @@ fun WebPagePlayer(item: PlaylistItem) {
     val context = LocalContext.current
     
     AndroidView(
-        factory = { context ->
-            WebView(context).apply {
-                layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-                webViewClient = WebViewClient()
-                settings.apply {
-                    javaScriptEnabled = true
-                    domStorageEnabled = true
-                    loadWithOverviewMode = true
-                    useWideViewPort = true
+            factory = { context ->
+                WebView(context).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    webViewClient = WebViewClient()
+                    settings.apply {
+                        javaScriptEnabled = true
+                        domStorageEnabled = true
+                        loadWithOverviewMode = true
+                        useWideViewPort = true
+                    }
+                    loadUrl(item.url)
+                    
+                    // Override key handling to allow remote navigation to work
+                    setOnKeyListener { view, keyCode, event ->
+                        android.util.Log.d("WebPagePlayer", "🌐 WebView key event: $keyCode, action: ${event.action}")
+                        when (keyCode) {
+                            android.view.KeyEvent.KEYCODE_DPAD_UP,
+                            android.view.KeyEvent.KEYCODE_DPAD_DOWN,
+                            android.view.KeyEvent.KEYCODE_DPAD_LEFT,
+                            android.view.KeyEvent.KEYCODE_DPAD_RIGHT,
+                            android.view.KeyEvent.KEYCODE_DPAD_CENTER -> {
+                                // Don't consume these keys - let them bubble up to MainActivity
+                                android.util.Log.d("WebPagePlayer", "🎯 Not consuming DPAD key: $keyCode")
+                                false
+                            }
+                            else -> {
+                                // Let WebView handle other keys
+                                android.util.Log.d("WebPagePlayer", "🎮 Handling other key: $keyCode")
+                                onKeyDown(keyCode, event)
+                            }
+                        }
+                    }
                 }
-                loadUrl(item.url)
-            }
-        },
-        modifier = Modifier.fillMaxSize()
-    )
+            },
+            modifier = Modifier.fillMaxSize()
+        )
 }
 
 @Composable
@@ -260,22 +302,43 @@ fun HtmlPackagePlayer(item: PlaylistItem) {
     val context = LocalContext.current
     
     AndroidView(
-        factory = { context ->
-            WebView(context).apply {
-                layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-                webViewClient = WebViewClient()
-                settings.apply {
-                    javaScriptEnabled = true
-                    domStorageEnabled = true
-                    allowFileAccess = true
-                    allowContentAccess = true
+            factory = { context ->
+                WebView(context).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    webViewClient = WebViewClient()
+                    settings.apply {
+                        javaScriptEnabled = true
+                        domStorageEnabled = true
+                        allowFileAccess = true
+                        allowContentAccess = true
+                    }
+                    loadUrl(item.url)
+                    
+                    // Override key handling to allow remote navigation to work
+                    setOnKeyListener { view, keyCode, event ->
+                        android.util.Log.d("WebPagePlayer", "🌐 WebView key event: $keyCode, action: ${event.action}")
+                        when (keyCode) {
+                            android.view.KeyEvent.KEYCODE_DPAD_UP,
+                            android.view.KeyEvent.KEYCODE_DPAD_DOWN,
+                            android.view.KeyEvent.KEYCODE_DPAD_LEFT,
+                            android.view.KeyEvent.KEYCODE_DPAD_RIGHT,
+                            android.view.KeyEvent.KEYCODE_DPAD_CENTER -> {
+                                // Don't consume these keys - let them bubble up to MainActivity
+                                android.util.Log.d("WebPagePlayer", "🎯 Not consuming DPAD key: $keyCode")
+                                false
+                            }
+                            else -> {
+                                // Let WebView handle other keys
+                                android.util.Log.d("WebPagePlayer", "🎮 Handling other key: $keyCode")
+                                onKeyDown(keyCode, event)
+                            }
+                        }
+                    }
                 }
-                loadUrl(item.url)
-            }
-        },
-        modifier = Modifier.fillMaxSize()
-    )
+            },
+            modifier = Modifier.fillMaxSize()
+        )
 }

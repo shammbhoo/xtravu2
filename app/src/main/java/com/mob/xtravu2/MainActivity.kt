@@ -51,6 +51,32 @@ class MainActivity : ComponentActivity() {
                 Screen.Settings -> SettingsScreen(viewModel)
             }
         }
+        
+        // Set up global key listener for better remote control support
+        setupGlobalKeyListener()
+    }
+    
+    private fun setupGlobalKeyListener() {
+        // This ensures we can capture key events even when VideoView has focus
+        window.decorView.setOnKeyListener { _, keyCode, event ->
+            Log.d("MainActivity", "🌍 Global key listener: $keyCode, action: ${event.action}")
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+                KeyEvent.KEYCODE_DPAD_CENTER -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        val keyName = getKeyName(keyCode)
+                        Log.d("MainActivity", "🌍 Global DPAD key down: $keyCode ($keyName)")
+                        if (::appViewModel.isInitialized) {
+                            Log.d("MainActivity", "🌍 Global: AppViewModel initialized, triggering remote navigation with key: $keyName")
+                            appViewModel.triggerRemoteNavigation(keyName)
+                        }
+                        return@setOnKeyListener true
+                    }
+                }
+            }
+            false
+        }
     }
     
     private fun enableImmersiveMode() {
@@ -110,18 +136,38 @@ class MainActivity : ComponentActivity() {
     }
     
     /**
+     * Get human-readable key name for debugging
+     */
+    private fun getKeyName(keyCode: Int): String {
+        return when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP -> "DPAD_UP"
+            KeyEvent.KEYCODE_DPAD_DOWN -> "DPAD_DOWN"
+            KeyEvent.KEYCODE_DPAD_LEFT -> "DPAD_LEFT"
+            KeyEvent.KEYCODE_DPAD_RIGHT -> "DPAD_RIGHT"
+            KeyEvent.KEYCODE_DPAD_CENTER -> "DPAD_CENTER"
+            KeyEvent.KEYCODE_BACK -> "BACK"
+            else -> "UNKNOWN($keyCode)"
+        }
+    }
+    
+    /**
      * Handle remote navigation events for TV remotes
      * This will show the settings button in PlayerScreen when remote navigation keys are pressed
      */
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        Log.d("MainActivity", "🔑 Key pressed: $keyCode, action: ${event?.action}, repeat: ${event?.repeatCount}")
         when (keyCode) {
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
             KeyEvent.KEYCODE_DPAD_CENTER -> {
                 // Remote navigation detected - trigger the AppViewModel
+                val keyName = getKeyName(keyCode)
+                Log.d("MainActivity", "🎯 DPAD key pressed: $keyCode ($keyName)")
                 if (::appViewModel.isInitialized) {
-                    appViewModel.triggerRemoteNavigation()
-                    Log.d("MainActivity", "Remote navigation key pressed: $keyCode")
+                    Log.d("MainActivity", "✅ AppViewModel initialized, triggering remote navigation with key: $keyName")
+                    appViewModel.triggerRemoteNavigation(keyName)
+                } else {
+                    Log.w("MainActivity", "❌ AppViewModel not initialized, cannot trigger remote navigation")
                 }
                 return true
             }
@@ -160,6 +206,27 @@ class MainActivity : ComponentActivity() {
             }
         }
         return super.onKeyDown(keyCode, event)
+    }
+    
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        Log.d("MainActivity", "🔑 Key released: $keyCode, action: ${event?.action}")
+        when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+            KeyEvent.KEYCODE_DPAD_CENTER -> {
+                // Also handle key up events for remote navigation
+                val keyName = getKeyName(keyCode)
+                Log.d("MainActivity", "🎯 DPAD key released: $keyCode ($keyName)")
+                if (::appViewModel.isInitialized) {
+                    Log.d("MainActivity", "✅ AppViewModel initialized, triggering remote navigation on key up with key: $keyName")
+                    appViewModel.triggerRemoteNavigation(keyName)
+                } else {
+                    Log.w("MainActivity", "❌ AppViewModel not initialized, cannot trigger remote navigation on key up")
+                }
+                return true
+            }
+        }
+        return super.onKeyUp(keyCode, event)
     }
     
     override fun onResume() {

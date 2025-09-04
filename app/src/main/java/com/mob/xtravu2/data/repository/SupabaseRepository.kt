@@ -448,7 +448,8 @@ class SupabaseRepository @Inject constructor(
                             println("map schedule action:$action")
                             
                             // For UPDATE actions, we need to fetch the full data since realtime only sends changed columns
-                            if (action is PostgresAction.Update) {
+                            if (action is PostgresAction.Update)
+                            {
                                 println("Update detected, fetching full data for device: $deviceId")
                                 try {
                                     // Fetch the complete row data including schedule_json
@@ -464,30 +465,26 @@ class SupabaseRepository @Inject constructor(
                                     Log.e("SupabaseRepository", "Error fetching full schedule data: ${e.message}", e)
                                     throw e
                                 }
-                            } else if (action is PostgresAction.Insert) {
-                                // For INSERT actions, we can parse the record directly since it's a new row
-                                val record = action.record
-                                println("Insert detected, parsing record: $record")
-                                
-                                if (record.isEmpty()) {
-                                    Log.w("SupabaseRepository", "Empty record received for insert")
-                                    throw Exception("Empty record received from Supabase for insert")
-                                }
-
+                            }
+                            else if (action is PostgresAction.Insert)
+                            {
+                                println("Insert detected, fetching full data for device: $deviceId")
                                 try {
-                                    val gson = Gson()
-                                    val jsonString = gson.toJson(record)
-                                    Log.d("SupabaseRepository", "JSON string created for insert: $jsonString")
-                                    
-                                    val scheduleData: ScheduleJsonConfig = gson.fromJson(jsonString, ScheduleJsonConfig::class.java)
-                                    Log.d("SupabaseRepository", "Created ScheduleJsonConfig object for insert: $scheduleData")
-                                    scheduleData
+                                    // Fetch the complete row data including schedule_json
+                                    val fullData = getScheduleJsonTable(deviceId)
+                                    if (fullData.isSuccess && fullData.getOrNull() != null) {
+                                        println("Insert Successfully fetched full schedule data: ${fullData.getOrNull()}")
+                                        fullData.getOrNull()!!
+                                    } else {
+                                        Log.e("SupabaseRepository", "InsertFailed to fetch schedule data: ${fullData.exceptionOrNull()}")
+                                        throw Exception("Failed to fetch Insert schedule data: ${fullData.exceptionOrNull()?.message}")
+                                    }
                                 } catch (e: Exception) {
-                                    Log.e("SupabaseRepository", "Error parsing insert record: ${e.message}", e)
-                                    Log.e("SupabaseRepository", "Record that failed: $record")
+                                    Log.e("SupabaseRepository", "Insert Error fetching full schedule data: ${e.message}", e)
                                     throw e
                                 }
-                            } else {
+                            }
+                            else {
                                 throw Exception("Unsupported action type: ${action.javaClass.simpleName}")
                             }
                         }
@@ -701,22 +698,26 @@ class SupabaseRepository @Inject constructor(
                                 }
 
                                 is PostgresAction.Insert -> {
-                                    val record = action.record
-                                    println("Insert detected, parsing record: $record")
-
-                                    if (record.isEmpty()) {
-                                        throw Exception("Empty record received from Supabase for insert")
-                                    }
-
+                                    println("Insert detected, fetching full data for device: $deviceId")
                                     try {
-                                        val jsonString = gson.toJson(record)
-                                        Log.d("SupabaseRepository", "JSON string created for insert: $jsonString")
+                                        val fullData = getScheduleJsonTable(deviceId)
+                                        if (fullData.isSuccess && fullData.getOrNull() != null) {
+                                            println("Insert Successfully fetched full schedule data: ${fullData.getOrNull()}")
+                                            ScheduleChange.Update(fullData.getOrNull()!!)
+                                        } else {
+                                            fullData.fold(onSuccess = {supabaseConfig->
+                                                println("Insert Success fetching full schedule data: $supabaseConfig")
+                                                ScheduleChange.Update(supabaseConfig!!)
+                                            },
+                                                onFailure = {e->
+                                                    Log.e("SupabaseRepository", "Insert Error fetching full schedule data: ${e.message}", e)
+                                                    throw e
+                                                })
 
-                                        val scheduleData: ScheduleJsonConfig =
-                                            gson.fromJson(jsonString, ScheduleJsonConfig::class.java)
-                                        ScheduleChange.Insert(scheduleData)
+                                            // throw Exception("Failed to fetch updated schedule data: ${fullData.exceptionOrNull()?.message}")
+                                        }
                                     } catch (e: Exception) {
-                                        Log.e("SupabaseRepository", "Error parsing insert record: ${e.message}", e)
+                                        Log.e("SupabaseRepository", "Insert Error fetching full schedule data: ${e.message}", e)
                                         throw e
                                     }
                                 }
