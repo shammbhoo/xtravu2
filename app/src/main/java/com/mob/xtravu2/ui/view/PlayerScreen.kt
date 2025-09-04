@@ -101,6 +101,7 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
     val activity = LocalContext.current as ComponentActivity
     val locationHelper = remember { LocationHelper(activity) }
     val scope = rememberCoroutineScope()
+    var showProgressbarSetting by remember { mutableStateOf(false) }
     
     // State to control download progress bar visibility
     var showDownloadProgress by remember { mutableStateOf(false) }
@@ -133,8 +134,9 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
     }
     
     // Debug: Log settings button state changes
-    LaunchedEffect(showSettingsButton) {
-        Log.d("PlaylistModeScreen", "Settings button visibility changed to: $showSettingsButton")
+    LaunchedEffect(Unit) {
+        showProgressbarSetting=viewModel.getShowProgressBarSetting(context)
+
     }
     
     // Show download progress bar when downloading starts
@@ -458,21 +460,20 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
             }
         }
         
-        // Playing indicator at top (only show when content is playing)
-        if (state.playerContainers.isNotEmpty()
-            && state.downloadCompleted
-            && !state.isDownloading) {
-        }
+
         
         // Download progress bar at bottom - only show during active download
         if (state.isDownloading || (showDownloadProgress && state.downloadProgress != null)) {
             Log.d("PlaylistModeScreen", "Showing download progress bar")
-            DownloadProgressBar(
-                progress = state.downloadProgress,
-                isDownloading = state.isDownloading,
-                isCompleted = state.downloadCompleted,
-                modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
-            )
+            if (showProgressbarSetting){
+                DownloadProgressBar(
+                    progress = state.downloadProgress,
+                    isDownloading = state.isDownloading,
+                    isCompleted = state.downloadCompleted,
+                    modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
+                )
+            }
+
         }
     }
 }

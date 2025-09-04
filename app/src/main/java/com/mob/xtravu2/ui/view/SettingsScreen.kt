@@ -1,5 +1,6 @@
 package com.mob.xtravu2.ui.view
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image as FoundationImage
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -163,39 +164,43 @@ fun SettingsScreenContent(
                     }
 
                     // Change Password button
-                    Button(
-                        onClick = onChangePasswordClick,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(56.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (selectedButton == "changePassword") Color(0xFF6B46C1) else Color(0xFF94A3B8)
-                        ),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
+                    AnimatedVisibility(visible = false){
+                        Button(
+                            onClick = onChangePasswordClick,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(56.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (selectedButton == "changePassword") Color(0xFF6B46C1) else Color(0xFF94A3B8)
+                            ),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        {
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_lock),
-                                    contentDescription = "Lock",
-                                    tint = Color.White
-                                )
-                                Text(
-                                    "Change Password",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = Color.White
-                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_lock),
+                                        contentDescription = "Lock",
+                                        tint = Color.White
+                                    )
+                                    Text(
+                                        "Change Password",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color.White
+                                    )
+                                }
                             }
                         }
                     }
+
 
                     // Autolaunch button
                     Button(

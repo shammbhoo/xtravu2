@@ -72,6 +72,7 @@ class AppViewModel @Inject constructor(
         // Will be called from checkExistingAuthAndNavigate when context is available
     }
 
+
     fun getDeviceId(context: Context): String {
         return Settings.Secure.getString(
             context.contentResolver,
