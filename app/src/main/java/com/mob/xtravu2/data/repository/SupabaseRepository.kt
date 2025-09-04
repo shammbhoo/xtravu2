@@ -408,9 +408,12 @@ class SupabaseRepository @Inject constructor(
                         eq("device_id", deviceId)
                     }
                 }
+            // ✅ Print raw JSON
+            println("Raw JSON response: ${response.data}")
             val scheduleJsonConfigData = response.decodeList<ScheduleJsonConfig>()
             Result.success(scheduleJsonConfigData.firstOrNull())
         } catch (e: Exception) {
+            e.printStackTrace()
             Result.failure(e)
         }
     }
@@ -680,7 +683,16 @@ class SupabaseRepository @Inject constructor(
                                             println("Successfully fetched full schedule data: ${fullData.getOrNull()}")
                                             ScheduleChange.Update(fullData.getOrNull()!!)
                                         } else {
-                                            throw Exception("Failed to fetch updated schedule data: ${fullData.exceptionOrNull()?.message}")
+                                              fullData.fold(onSuccess = {supabaseConfig->
+                                                  println("Success fetching full schedule data: $supabaseConfig")
+                                                  ScheduleChange.Update(supabaseConfig!!)
+                                               },
+                                                  onFailure = {e->
+                                                      Log.e("SupabaseRepository", "Error fetching full schedule data: ${e.message}", e)
+                                                      throw e
+                                                  })
+
+                                           // throw Exception("Failed to fetch updated schedule data: ${fullData.exceptionOrNull()?.message}")
                                         }
                                     } catch (e: Exception) {
                                         Log.e("SupabaseRepository", "Error fetching full schedule data: ${e.message}", e)

@@ -163,6 +163,7 @@ fun getScheduleJsonConfig(
     scheduleJsonConfig: ScheduleJsonConfig?,
     fallbackPlaylistConfig: PlaylistConfig?
 ): PlaylistConfig? {
+
     val scheduleJsonList = scheduleJsonConfig?.schedule_json ?: return fallbackPlaylistConfig
 
     // 🔹 1. Expand recurring events before filtering

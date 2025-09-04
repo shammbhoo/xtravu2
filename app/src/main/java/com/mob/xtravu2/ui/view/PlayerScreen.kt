@@ -290,16 +290,24 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
     val deviceId = viewModel.getDeviceId(context)
     Log.d("PlaylistModeScreen", "Device ID: $deviceId")
     // Subscribe to device changes only once when the screen is displayed
+
     LaunchedEffect(deviceId) {
         if (deviceId.isNotEmpty()) {
             viewModel.subscribeToCheckDevicesForPlaylistUpdate(context,deviceId)
         }
     }
+
     DisposableEffect(Unit) {
         onDispose {
             viewModel.stopDeviceSubscription()
         }
     }
+    LaunchedEffect(deviceId) {
+        if (deviceId.isNotEmpty() && state.isAuthenticated) {
+            viewModel.getScheduleJsonPlaylist(context,deviceId)
+        }
+    }
+
     LaunchedEffect(deviceId) {
         if (deviceId.isNotEmpty()) {
             Log.d("SinglePlayerModeScreen", "Starting subscription for Schedule Json: $deviceId")

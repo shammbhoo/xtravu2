@@ -249,7 +249,6 @@ class AppViewModel @Inject constructor(
     }
 
 
-
     fun subscribeToCheckDevicesForPlaylistUpdate(context: Context, deviceId: String) {
         // Cancel any existing subscription first
         viewModelScope.launch {
@@ -293,22 +292,48 @@ class AppViewModel @Inject constructor(
                                 if (playlistId.isNotEmpty()) {
                                     Log.d("AppViewModel", "COLLECT: Getting playlist data for: $playlistId")
                                     getPlaylistData(context, playlistId)
-                                } else {
+
+                                }
+                                else {
+                                    clearDownloadedData(context)
                                     Log.w("AppViewModel", "COLLECT: playlist_id is empty")
                                 }
                             } ?: run {
                                 clearDownloadedData(context)
                                 Log.w("AppViewModel", "COLLECT: playlist_id is null")
                             }
-                        } else if (newTimestamp.isNotEmpty() && newTimestamp == storedTimestamp) {
+                        }
+                        else if (newTimestamp.isNotEmpty() && newTimestamp == storedTimestamp) {
                             Log.d("AppViewModel", "⏭️ Playlist timestamp unchanged, skipping playlist fetch")
                         } else {
                             Log.w("AppViewModel", "⚠️ Invalid timestamp data - New: '$newTimestamp'")
                         }
-                    } else {
-                        Log.d("AppViewModel", "COLLECT: Device is not paired")
-                        // Device is unpaired, clear current playlist and switch to single player mode
-                        Log.d("AppViewModel", "COLLECT: Switched to single player mode after device unpaired")
+                        
+                        // Check if there's any schedule content available when no playlist content
+                        checkForScheduleContentWhenNoPlaylist(context, updatedDevice)
+                    }
+                    else {
+                        // Device is unpaired, clear all data and show no content state
+                        Log.d("AppViewModel", "COLLECT: Device is not paired, clearing all data")
+
+                        clearDownloadedData(context)
+                        // Always clear schedule data when device is unpaired
+                        clearDownloadedScheduleData(context)
+                        
+                        // Update UI state to show no content
+                        _uiState.update { it.copy(
+                            isPlaylistMode = false,
+                            playerContainers = emptyList(),
+                            playlistConfig = null,
+                            playlistScheduleJsonConfig = null,
+                            playlistId = "",
+                            playlist_update_timestamp = "",
+                            downloadCompleted = false,
+                            isDownloading = false,
+                            downloadProgress = null
+                        ) }
+                        
+                        Log.d("AppViewModel", "COLLECT: Switched to single player mode with no content after device unpaired")
                     }
                 }
 
@@ -338,9 +363,90 @@ class AppViewModel @Inject constructor(
         }
     }
 
+    fun getScheduleJsonPlaylist(context: Context,deviceId: String){
+        viewModelScope.launch {
+            viewModelScope.launch {
+                try {
+                    Log.d("AppViewModel", "scheduleJsonConfig Getting deviceId ID: $deviceId")
+                    val result = authUseCase.getScheduleJsonTable(deviceId)
+
+                    result.fold(
+                        onSuccess = { scheduleJsonConfig  ->
+                            println("scheduleJsonConfig::$scheduleJsonConfig")
+                            if (scheduleJsonConfig!=null){
+
+                                // Check if playlist has been updated by comparing timestamps
+                                val newTimestamp = scheduleJsonConfig.schedule_json_timestamp ?: ""
 
 
 
+                                val storedTimestamp = sharedPreferencesManager?.getStringData(context, "schedule_json_timestamp") ?: ""
+
+                                Log.d("AppViewModel", "🕐 ScheduleJson Timestamp comparison - New: '$newTimestamp', Stored: '$storedTimestamp'")
+
+                                if (newTimestamp.isNotEmpty() && newTimestamp != storedTimestamp) {
+                                    Log.d("AppViewModel", "🔄 ScheduleJson Playlist timestamp changed, getting new playlist data")
+
+                                    // Save the new timestamp
+                                    sharedPreferencesManager?.saveStringData(context, "schedule_json_timestamp", newTimestamp)
+
+                                    if (scheduleJsonConfig.schedule_json!=null){
+                                        scheduleJsonConfig.device_id?.let { device_id ->
+                                            if (device_id.isNotEmpty()) {
+                                                Log.d("AppViewModel", "COLLECT: Getting playlist data from ScheduleJson Table: $device_id")
+                                                scheduleJsonConfig.schedule_json.let { scheduleJsons ->
+                                                    getPlaylistDataFromScheduleJsonData(context, scheduleJsonConfig)
+                                                }
+                                            }
+                                            else {
+                                                clearDownloadedScheduleData(context)
+                                                Log.w("AppViewModel", "COLLECT: No Schedule is applied for this device")
+                                            }
+                                        } ?: run {
+                                            clearDownloadedScheduleData(context)
+                                            /*_uiState.update { it.copy(
+                                                isPlaylistMode = false,
+                                                playerContainers = emptyList(),
+                                                playlistScheduleJsonConfig = null,
+                                                downloadCompleted = false,
+                                                isDownloading = false,
+                                                downloadProgress = null,
+                                                error = "Device ID is not available for schedule content."
+                                            ) }*/
+                                            Log.w("AppViewModel", "COLLECT: No Schedule is applied for this device is null")
+                                        }
+                                    }
+                                    else{
+                                        clearDownloadedScheduleData(context)
+                                        Log.w("AppViewModel", "COLLECT: No Schedule JSON Data is applied for this device")
+                                    }
+                                    // Get new playlist data
+
+                                } else if (newTimestamp.isNotEmpty() && newTimestamp == storedTimestamp) {
+                                    Log.d("AppViewModel", "⏭️ Schedule timestamp unchanged, skipping playlist fetch")
+                                } else {
+                                    Log.w("AppViewModel", "⚠️ Invalid timestamp data - New: '$newTimestamp'")
+                                }
+                            }
+                            else {
+                                Log.d("AppViewModel", "COLLECT: Schedule not found")
+                                _uiState.update { it.copy(
+                                    error = "No schedule content found for this device."
+                                ) }
+                            }
+                        },
+                        onFailure = { exception ->
+                            Log.e("AppViewModel", "Failed to get scheduleJsonConfig data: ${exception.message}", exception)
+                            println("Error getting scheduleJsonConfig data: ${exception.message}")
+                        }
+                    )
+                } catch (e: Exception) {
+                    Log.e("AppViewModel", "Exception in scheduleJsonConfig: ${e.message}", e)
+                    e.printStackTrace()
+                }
+            }
+        }
+    }
 
     fun subscribeToCheckScheduleJsonUpdate(context: Context, deviceId: String) {
         // Cancel any existing subscription first
@@ -379,21 +485,38 @@ class AppViewModel @Inject constructor(
                                         // Save the new timestamp
                                         sharedPreferencesManager?.saveStringData(context, "schedule_json_timestamp", newTimestamp)
 
-                                        // Get new playlist data
-                                        scheduleJsonConfig.device_id?.let { device_id ->
-                                            if (device_id.isNotEmpty()) {
-                                                Log.d("AppViewModel", "COLLECT: Getting playlist data from ScheduleJson Table: $device_id")
-                                                scheduleJsonConfig.schedule_json.let { scheduleJsons ->
-                                                    getPlaylistDataFromScheduleJsonData(context, scheduleJsonConfig)
+                                        if (scheduleJsonConfig.schedule_json!=null){
+                                            scheduleJsonConfig.device_id?.let { device_id ->
+                                                if (device_id.isNotEmpty()) {
+                                                    Log.d("AppViewModel", "COLLECT: Getting playlist data from ScheduleJson Table: $device_id")
+                                                    scheduleJsonConfig.schedule_json.let { scheduleJsons ->
+                                                        getPlaylistDataFromScheduleJsonData(context, scheduleJsonConfig)
+                                                    }
                                                 }
+                                                else {
+                                                    clearDownloadedScheduleData(context)
+                                                    Log.w("AppViewModel", "COLLECT: No Schedule is applied for this device")
+                                                }
+                                            } ?: run {
+                                                clearDownloadedScheduleData(context)
+                                                /*_uiState.update { it.copy(
+                                                    isPlaylistMode = false,
+                                                    playerContainers = emptyList(),
+                                                    playlistScheduleJsonConfig = null,
+                                                    downloadCompleted = false,
+                                                    isDownloading = false,
+                                                    downloadProgress = null,
+                                                    error = "Device ID is not available for schedule content."
+                                                ) }*/
+                                                Log.w("AppViewModel", "COLLECT: No Schedule is applied for this device is null")
                                             }
-                                            else {
-
-                                                Log.w("AppViewModel", "COLLECT: No Schedule is applied for this device")
-                                            }
-                                        } ?: run {
-                                            Log.w("AppViewModel", "COLLECT: device_id is null")
                                         }
+                                        else{
+                                            clearDownloadedScheduleData(context)
+                                            Log.w("AppViewModel", "COLLECT: No Schedule JSON Data is applied for this device")
+                                        }
+                                        // Get new playlist data
+
                                     } else if (newTimestamp.isNotEmpty() && newTimestamp == storedTimestamp) {
                                         Log.d("AppViewModel", "⏭️ Schedule timestamp unchanged, skipping playlist fetch")
                                     } else {
@@ -402,7 +525,9 @@ class AppViewModel @Inject constructor(
                                 }
                                 else {
                                     Log.d("AppViewModel", "COLLECT: Schedule not found")
-
+                                    _uiState.update { it.copy(
+                                        error = "No schedule content found for this device."
+                                    ) }
                                 }
                             }
                             is SupabaseRepository.ScheduleChange.Update -> {
@@ -427,19 +552,26 @@ class AppViewModel @Inject constructor(
                                         sharedPreferencesManager?.saveStringData(context, "schedule_json_timestamp", newTimestamp)
 
                                         // Get new playlist data
-                                        scheduleJsonConfig.device_id?.let { device_id ->
-                                            if (device_id.isNotEmpty()) {
-                                                Log.d("AppViewModel", "COLLECT: Getting playlist data from ScheduleJson Table: $device_id")
-                                                scheduleJsonConfig.schedule_json.let { scheduleJsons ->
-                                                    getPlaylistDataFromScheduleJsonData(context, scheduleJsonConfig)
+                                        if (scheduleJsonConfig.schedule_json!=null){
+                                            scheduleJsonConfig.device_id?.let { device_id ->
+                                                if (device_id.isNotEmpty()) {
+                                                    Log.d("AppViewModel", "COLLECT: Getting playlist data from ScheduleJson Table: $device_id")
+                                                    scheduleJsonConfig.schedule_json.let { scheduleJsons ->
+                                                        getPlaylistDataFromScheduleJsonData(context, scheduleJsonConfig)
+                                                    }
                                                 }
+                                                else {
+                                                    clearDownloadedScheduleData(context)
+                                                    Log.w("AppViewModel", "COLLECT: No Schedule is applied for this device")
+                                                }
+                                            } ?: run {
+                                                clearDownloadedScheduleData(context)
+                                                Log.w("AppViewModel", "COLLECT: device_id is null")
                                             }
-                                            else {
-
-                                                Log.w("AppViewModel", "COLLECT: No Schedule is applied for this device")
-                                            }
-                                        } ?: run {
-                                            Log.w("AppViewModel", "COLLECT: device_id is null")
+                                        }
+                                        else{
+                                            Log.d("AppViewModel", "COLLECT: Getting schedule_json data from ScheduleJson Table: ${scheduleJsonConfig.schedule_json}")
+                                            clearDownloadedScheduleData(context)
                                         }
                                     } else if (newTimestamp.isNotEmpty() && newTimestamp == storedTimestamp) {
                                         Log.d("AppViewModel", "⏭️ Schedule timestamp unchanged, skipping playlist fetch")
@@ -449,7 +581,9 @@ class AppViewModel @Inject constructor(
                                 }
                                 else {
                                     Log.d("AppViewModel", "COLLECT: Schedule not found")
-
+                                    _uiState.update { it.copy(
+                                        error = "No schedule content found for this device."
+                                    ) }
                                 }
                             }
                             is SupabaseRepository.ScheduleChange.Delete -> {
@@ -934,6 +1068,42 @@ class AppViewModel @Inject constructor(
         _uiState.update { it.copy(error = null) }
     }
     
+    /**
+     * Clears the "no content" error message and resets to a clean state
+     * This can be called when user wants to dismiss the no content message
+     */
+    fun clearNoContentMessage() {
+        _uiState.update { it.copy(error = null) }
+    }
+    
+    /**
+     * Checks if there's any schedule content available when no playlist content is found
+     * This helps determine the appropriate "no content" message to show
+     */
+    private fun checkForScheduleContentWhenNoPlaylist(context: Context, updatedDevice: Devices) {
+        viewModelScope.launch {
+            try {
+                // Check if there's any stored schedule content
+                val hasStoredScheduleContent = sharedPreferencesManager?.getScheduleJsonConfig(context) != null
+                
+                // If no playlist content and no schedule content, show comprehensive message
+                if (!hasStoredScheduleContent) {
+                    val currentError = _uiState.value.error
+                    if (currentError == "No playlist content available for this device.") {
+                        _uiState.update { it.copy(
+                            error = "No playlist or schedule content available for this device."
+                        ) }
+                        Log.d("AppViewModel", "COLLECT: No playlist or schedule content available")
+                    }
+                } else {
+                    Log.d("AppViewModel", "COLLECT: Schedule content is available, keeping current error message")
+                }
+            } catch (e: Exception) {
+                Log.e("AppViewModel", "Error checking schedule content: ${e.message}", e)
+            }
+        }
+    }
+    
     // Clear error when subscription becomes active
     private fun clearSubscriptionError() {
         _uiState.update { it.copy(error = null) }
@@ -1147,6 +1317,7 @@ class AppViewModel @Inject constructor(
                  // Check if we have stored playlist data
                  val playlistConfig = sharedPreferencesManager.getPlaylistConfig(context)
                  val downloadStatus = sharedPreferencesManager.getDownloadStatus(context)
+                 val scheduleDownloadStatus = sharedPreferencesManager.getScheduleDownloadStatus(context)
 
                  Log.d("AppViewModel", "loadLocalStorageDataFromScheduleOrPlaylist SharedPreferences check - Config: ${scheduleJsonConfig != null}, Download: $downloadStatus")
                /*  var storedConfig :PlaylistConfig?= null
@@ -1157,12 +1328,13 @@ class AppViewModel @Inject constructor(
                  }*/
                  println("scheduleJsonConfig::$scheduleJsonConfig")
                  println("playlistConfig::$playlistConfig")
+
                  val storedConfig =getScheduleJsonConfig(scheduleJsonConfig,playlistConfig)
 
                  println("storedConfig::$storedConfig")
 
 
-                 if (storedConfig != null && downloadStatus) {
+                 if (storedConfig != null && (downloadStatus || scheduleDownloadStatus)) {
                      Log.d("AppViewModel", "loadLocalStorageDataFromScheduleOrPlaylistFound stored Schedule Json with ${storedConfig!!.playlist.size} containers")
 
                      // Log playlist details for debugging
@@ -1218,17 +1390,20 @@ class AppViewModel @Inject constructor(
                      Log.d("AppViewModel", "📱 No stored playlist Changes found or download not completed")
                      Log.d("AppViewModel", "   - Stored config: ${storedConfig != null}")
                      Log.d("AppViewModel", "   - Download status: $downloadStatus")
+                     clearDownloadedData(context)
 
-                    /* // Clear any invalid stored data
-                     if (storedConfig != null && !downloadStatus) {
-                         Log.d("AppViewModel", "🧹 Clearing incomplete Schedule playlist data")
-                         sharedPreferencesManager.clearPlaylistData(context)
-                     }*/
-
-                    /* _uiState.update { it.copy(
+                     _uiState.update { it.copy(
                          isPlaylistMode = false,
-                         playerContainers = emptyList()
-                     ) }*/
+                         playerContainers = emptyList(),
+                         playlistConfig = null,
+                         playlistScheduleJsonConfig = null,
+                         playlistId = "",
+                         playlist_update_timestamp = "",
+                         downloadCompleted = false,
+                         isDownloading = false,
+                         downloadProgress = null
+                     ) }
+
                  }
 
              }
@@ -1237,6 +1412,7 @@ class AppViewModel @Inject constructor(
              }
          }
      }
+/*
     fun loadScheduleJsonPlaylistFromStorage(context: Context) {
         viewModelScope.launch {
             try {
@@ -1297,15 +1473,19 @@ class AppViewModel @Inject constructor(
                     Log.d("AppViewModel", "   Schedule- Download status: $downloadStatus")
 
                     // Clear any invalid stored data
-                  /*  if (storedConfig != null && !downloadStatus) {
+                  */
+/*  if (storedConfig != null && !downloadStatus) {
                         Log.d("AppViewModel", "🧹 Clearing incomplete Schedule playlist data")
                         sharedPreferencesManager.clearSchedulePlaylistData(context)
                     }
-*/
-                    /*_uiState.update { it.copy(
+*//*
+
+                    */
+/*_uiState.update { it.copy(
                         isPlaylistMode = false,
                         playerContainers = emptyList()
-                    ) }*/
+                    ) }*//*
+
                 }
 
             } catch (e: Exception) {
@@ -1318,6 +1498,7 @@ class AppViewModel @Inject constructor(
             }
         }
     }
+*/
 
 
     fun startPlaylistDownload(context: Context?, playlistConfig: PlaylistConfig? = null) {
@@ -1379,7 +1560,7 @@ class AppViewModel @Inject constructor(
                     // Save playlist config to SharedPreferences
                     println("Schedule Json Cofige file::$config")
                     sharedPreferencesManager.saveScheduleJsonConfig(context, config)
-                    sharedPreferencesManager.saveDownloadStatus(context, true)
+                    sharedPreferencesManager.saveScheduleDownloadStatus(context, true)
                     
                     // Update UI state
                     _uiState.update { it.copy(
@@ -1455,7 +1636,7 @@ class AppViewModel @Inject constructor(
                 val updatedConfig = updateScheduleJsonPlaylistWithLocalPaths(config, downloadDir)
                 
                 // Log playlist details for debugging
-                updatedConfig.schedule_json.forEachIndexed { index, container ->
+                updatedConfig.schedule_json!!.forEachIndexed { index, container ->
                     Log.d("AppViewModel", "Updated Container $index: Schedule Events size = ${container.events?.size ?: "null"}")
                     if (container.events.isNullOrEmpty()) {
                         Log.w("AppViewModel", "Updated Schedule Container $index has null or empty Schedule Jsons!")
@@ -1494,7 +1675,7 @@ class AppViewModel @Inject constructor(
     ): ScheduleJsonConfig {
         if (downloadDir == null) return config
         println("ScheduleJsonConfig Data::$config")
-        val updatedScheduleJsonPlaylist = config.schedule_json.map { scheduleJson ->
+        val updatedScheduleJsonPlaylist = config.schedule_json!!.map { scheduleJson ->
             val updatedEvents = scheduleJson.events.map { event ->
                 val updatedSchedulePlaylist = event.playlist_content.playlist.map { item ->
                     when (item.type.lowercase()) {
@@ -1634,7 +1815,7 @@ class AppViewModel @Inject constructor(
                 ) }
 
                 // Reload playlist from repository
-                loadPlaylist()
+                startPeriodicLocalStorageCheck(context)
 
             } catch (e: Exception) {
                 _uiState.update { it.copy(error = "Error clearing data: ${e.message}") }

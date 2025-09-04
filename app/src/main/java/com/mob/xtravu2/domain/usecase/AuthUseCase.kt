@@ -36,17 +36,12 @@ class AuthUseCase @Inject constructor(
         return supabaseRepository.subscribeToCheckDevicesForPlaylistUpdate(deviceId)
     }
 
-    suspend fun getSubscribePlaylistChangeData(deviceId: String): Flow<PlaylistData>{
-        return supabaseRepository.getSubscribePlaylistChangeData(deviceId)
-    }
 
 
     suspend fun getPlaylistData(playlist_id: String) : Result<PlaylistData?>{
         return supabaseRepository.getPlaylistChangeData(playlist_id)
     }
-    suspend fun getDeviceTableData(deviceId: String) : Result<Devices?>{
-        return supabaseRepository.getDeviceTableData(deviceId)
-    }
+
 
     suspend fun stopDeviceSubscription() {
       supabaseRepository.stopDeviceSubscription()
@@ -60,6 +55,9 @@ class AuthUseCase @Inject constructor(
         return supabaseRepository.subscribeToCheckScheduleJsonUpdated(deviceId)
     }
 
+    suspend fun getScheduleJsonTable(deviceId: String): Result<ScheduleJsonConfig?>{
+        return supabaseRepository.getScheduleJsonTable(deviceId)
+    }
 
 
 } 

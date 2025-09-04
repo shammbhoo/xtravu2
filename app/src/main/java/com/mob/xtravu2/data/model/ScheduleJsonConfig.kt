@@ -10,7 +10,7 @@ data class ScheduleJsonConfig(val id: Int = 0,
                               val created_at: String,
                               val device_id: String,
                               val schedule_json_timestamp: String,
-                              val schedule_json: List<ScheduleJson>)
+                              val schedule_json: List<ScheduleJson>?=null)
 
 
 @SuppressLint("UnsafeOptInUsageError")
