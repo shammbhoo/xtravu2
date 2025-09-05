@@ -79,6 +79,7 @@ fun String.toPlaylistItemType(): PlaylistItemType {
         "image" -> PlaylistItemType.IMAGE
         "video" -> PlaylistItemType.VIDEO
         "webpage" -> PlaylistItemType.WEBPAGE
+        "webview" -> PlaylistItemType.WEBPAGE
         "htmlpackage" -> PlaylistItemType.HTMLPACKAGE
         else -> PlaylistItemType.IMAGE
     }

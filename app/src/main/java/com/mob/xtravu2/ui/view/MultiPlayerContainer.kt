@@ -94,10 +94,14 @@ fun PlayerContainer(
         playbackJob?.cancel()
         
         // Add null safety check for playlist
-        if (container.playlist.isNullOrEmpty()) return
+        if (container.playlist.isNullOrEmpty()) {
+            println("❌ Playlist is null or empty, cannot play next item")
+            return
+        }
         
         // Ensure currentIndex is within bounds before proceeding
         if (currentIndex >= container.playlist.size) {
+            println("⚠️ Current index $currentIndex is out of bounds, resetting to 0")
             currentIndex = 0
         }
         
@@ -105,6 +109,7 @@ fun PlayerContainer(
         
         // Debug logging
         println("🎬 Playing item: ${item.name} (${item.type}) at index $currentIndex, duration: ${item.duration}s, playlist size: ${container.playlist.size}")
+        println("📋 Full playlist: ${container.playlist.mapIndexed { idx, it -> "$idx:${it.name}" }.joinToString(", ")}")
         
         playbackJob = scope.launch {
             val delayDuration = (item.duration.toDoubleOrNull() ?: 5.0) * 1000
@@ -125,21 +130,25 @@ fun PlayerContainer(
                 } else {
                     0
                 }
-                println("➡️ Moving from index $currentIndex to $nextIndex")
+                println("➡️ Moving from index $currentIndex to $nextIndex (playlist size: ${container.playlist.size})")
                 currentIndex = nextIndex
             }
             
+            println("🔄 Calling playNextItem() again with new index: $currentIndex")
             playNextItem()
         }
     }
     
-    // Start playback automatically
-    LaunchedEffect(container.playlist) {
+    // Start playback automatically - use a stable key to prevent unnecessary restarts
+    LaunchedEffect(container.playlist?.size ?: 0) {
+        println("🚀 LaunchedEffect triggered - playlist size: ${container.playlist?.size ?: 0}")
         if (!container.playlist.isNullOrEmpty()) {
             currentIndex = 0
+            println("🎬 Starting playback with ${container.playlist.size} items")
             playNextItem()
         } else {
             currentIndex = 0
+            println("❌ No playlist items available")
         }
     }
     
@@ -177,7 +186,15 @@ fun PlayerContainer(
             currentItem?.let { item ->
                 when (item.type.toPlaylistItemType()) {
                     PlaylistItemType.IMAGE -> ImagePlayer(item = item)
-                    PlaylistItemType.VIDEO -> VideoPlayer(item = item, restartKey = restartCycle)
+                    PlaylistItemType.VIDEO -> VideoPlayer(
+                        item = item, 
+                        restartKey = restartCycle,
+                        container = container,
+                        currentIndex = currentIndex,
+                        onIndexChange = { newIndex -> currentIndex = newIndex },
+                        onRestartCycleChange = { newCycle -> restartCycle = newCycle },
+                        onPlayNext = { playNextItem() }
+                    )
                     PlaylistItemType.WEBPAGE -> WebPagePlayer(item = item)
                     PlaylistItemType.HTMLPACKAGE -> HtmlPackagePlayer(item = item)
                 }
@@ -197,8 +214,17 @@ fun ImagePlayer(item: PlaylistItem) {
 }
 
 @Composable
-fun VideoPlayer(item: PlaylistItem, restartKey: Int = 0) {
+fun VideoPlayer(
+    item: PlaylistItem, 
+    restartKey: Int = 0,
+    container: PlayerContainer,
+    currentIndex: Int,
+    onIndexChange: (Int) -> Unit,
+    onRestartCycleChange: (Int) -> Unit,
+    onPlayNext: () -> Unit
+) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     
     // Use key() modifier to force recomposition when restartKey changes
     key(restartKey) {
@@ -214,10 +240,31 @@ fun VideoPlayer(item: PlaylistItem, restartKey: Int = 0) {
                         mediaPlayer.isLooping = false
                         mediaPlayer.start()
                         println("🎥 Video started: ${item.name} (restart key: $restartKey)")
+                        println("🎥 Video duration: ${mediaPlayer.duration}ms, expected: ${item.duration}s")
                     }
                     setOnCompletionListener {
-                        println("🎥 Video completed: ${item.name}")
-                        // Video completed, will be handled by the timer
+                        println("🎥 Video completed: ${item.name} - triggering immediate next item")
+                        // Video completed, trigger next item immediately
+                        scope.launch {
+                            // Move to next item immediately
+                            if (container.playlist.size == 1) {
+                                // Single item playlist - restart the same item
+                                println("🔄 Single item playlist - restarting item: ${item.name}")
+                                onIndexChange(0)
+                                onRestartCycleChange(restartKey + 1)
+                            } else {
+                                // Multiple items - move to next or loop back
+                                val nextIndex = if (currentIndex + 1 < container.playlist.size) {
+                                    currentIndex + 1
+                                } else {
+                                    0
+                                }
+                                println("➡️ Video completed - moving from index $currentIndex to $nextIndex (playlist size: ${container.playlist.size})")
+                                onIndexChange(nextIndex)
+                                println("🔄 Video completion - calling playNextItem() with new index: $nextIndex")
+                            }
+                            onPlayNext()
+                        }
                     }
                     setOnErrorListener { _, what, extra ->
                         println("🎥 Video error: ${item.name}, what: $what, extra: $extra")

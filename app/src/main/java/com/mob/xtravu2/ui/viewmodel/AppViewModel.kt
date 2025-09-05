@@ -1569,7 +1569,20 @@ class AppViewModel @Inject constructor(
 
                  if (storedConfig != null && (downloadStatus || scheduleDownloadStatus)) {
                      Log.d("AppViewModel", "loadLocalStorageDataFromScheduleOrPlaylistFound stored Schedule Json with ${storedConfig!!.playlist.size} containers")
-
+                     if (storedConfig.playlist.isNullOrEmpty()){
+                         _uiState.update { it.copy(
+                             isPlaylistMode = false,
+                             playerContainers = emptyList(),
+                             playlistConfig = null,
+                             playlistScheduleJsonConfig = null,
+                             playlistId = "",
+                             playlist_update_timestamp = "",
+                             downloadCompleted = false,
+                             isDownloading = false,
+                             downloadProgress = null
+                         ) }
+                         return@launch
+                     }
                      // Log playlist details for debugging
                      storedConfig.playlist.forEachIndexed { index, container ->
                          Log.d("AppViewModel", "loadLocalStorageDataFromScheduleOrPlaylistContainer $index: Schedule events size = ${container.playlist?.size ?: "null"}")
@@ -1924,6 +1937,10 @@ class AppViewModel @Inject constructor(
                                 item
                             }
                         }
+                        "webview", "webpage", "htmlpackage" -> {
+                            // For webview/webpage/htmlpackage items, keep the original URL as they don't need local file replacement
+                            item
+                        }
                         else -> item
                     }
                 } ?: emptyList()
@@ -1956,6 +1973,10 @@ class AppViewModel @Inject constructor(
                         } else {
                             item
                         }
+                    }
+                    "webview", "webpage", "htmlpackage" -> {
+                        // For webview/webpage/htmlpackage items, keep the original URL as they don't need local file replacement
+                        item
                     }
                     else -> item
                 }
