@@ -27,11 +27,11 @@ data class Event(
     val end_time: String,
     val event_id: String,
     val start_time: String,
-    val playlist_id: String,
-    val playlist_name: String,
-    val repeated: String="",
+    val playlist_id: String? = null,
+    val playlist_name: String? = null,
+    val repeated: String? = null,
     val priority_order: Int,
-    val playlist_content: PlaylistContent,
+    val playlist_content: PlaylistContent? = null,
     var isPlaying : Boolean=false
 )
 
@@ -39,6 +39,6 @@ data class Event(
 @Serializable
 data class PlaylistContent(
     val playlist: List<PlaylistItem>,
-    val playlist_width: Int,
-    val playlist_height: Int
+    val playlist_width: Int? = null,
+    val playlist_height: Int? = null
 )

@@ -10,6 +10,7 @@ import com.mob.xtravu2.data.model.Otp
 import com.mob.xtravu2.data.model.PlaylistData
 import com.mob.xtravu2.data.model.ScheduleJsonConfig
 import io.github.jan.supabase.gotrue.providers.builtin.Email
+import io.github.jan.supabase.gotrue.user.UserInfo
 import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.postgrest.rpc
 import io.github.jan.supabase.realtime.PostgresAction
@@ -22,6 +23,8 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.datetime.Clock
+import kotlinx.datetime.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -29,10 +32,32 @@ import javax.inject.Singleton
 @Singleton
 class SupabaseRepository @Inject constructor(
     private val supabaseConfig: SupabaseConfig
-) {
+)
+{
     private var deviceChannel: RealtimeChannel? = null
 
     private var deviceChannelForSchedule: RealtimeChannel? = null
+
+
+
+    suspend fun ensureValidSession(): Boolean {
+        val session = supabaseConfig.auth.currentSessionOrNull() ?: return false
+
+        val now: Instant = Clock.System.now()
+        val expiresAt: Instant? = session.expiresAt
+
+        if (expiresAt != null && expiresAt < now) {
+            return try {
+                // refresh with the current refreshToken
+                supabaseConfig.auth.refreshSession(session.refreshToken)
+                true
+            } catch (e: Exception) {
+                false
+            }
+        }
+        return true
+    }
+
     suspend fun signOut(): Result<Unit> {
         return try {
             supabaseConfig.auth.signOut()
@@ -79,26 +104,71 @@ class SupabaseRepository @Inject constructor(
         }
     }
 
-
+    suspend fun getAuthenticatedUser(): UserInfo? {
+        return supabaseConfig.auth.currentUserOrNull()
+    }
 
     suspend fun signIn(userEmail: String?, userPwd: String?): Result<String?> {
-        println("email::$userEmail; password::$userPwd")
-
         return try {
-            val session = supabaseConfig.auth.signInWith(Email) {
-                this.email = userEmail.toString()
-                this.password = userPwd.toString()
+            println("🔐 Starting Supabase authentication...")
+            println("📧 Email: '$userEmail'")
+            println("🔑 Password length: ${userPwd?.length ?: 0}")
+            
+            // Validate inputs
+            if (userEmail.isNullOrBlank() || userPwd.isNullOrBlank()) {
+                println("❌ Invalid credentials provided")
+                return Result.failure(Exception("Email and password cannot be empty"))
             }
-            println("✅ Signed in! Access token: ${session}")
-            val token=supabaseConfig.auth.currentAccessTokenOrNull()
-            println("CurrentAccessToken::$token")
-            Result.success(token)
+            
+            // Ensure Supabase client is ready
+            println("🔄 Attempting sign in with Supabase...")
+
+            val result = supabaseConfig.auth.signInWith(Email) {
+                email = userEmail
+                password = userPwd
+            }
+            println("✅ Supabase sign in completed")
+            
+            // Wait a moment for the session to be established
+            kotlinx.coroutines.delay(500)
+            
+            // Try to get access token from Auth
+            val token = supabaseConfig.auth.currentAccessTokenOrNull()
+            println("🎫 Access token retrieved: ${if (token != null) "Success (${token.length} chars)" else "Null"}")
+
+            if (token.isNullOrEmpty()) {
+                // Try to get user info as alternative check
+                val user = supabaseConfig.auth.currentUserOrNull()
+                println("👤 Current user: ${user?.email ?: "None"}")
+                
+                if (user != null) {
+                    // User is authenticated but no token - this might be a session issue
+                    println("⚠️ User authenticated but no access token - trying to refresh session")
+                    // Try to refresh the session
+                    try {
+                        supabaseConfig.auth.refreshCurrentSession()
+                        val refreshedToken = supabaseConfig.auth.currentAccessTokenOrNull()
+                        if (!refreshedToken.isNullOrEmpty()) {
+                            println("✅ Session refreshed successfully")
+                            return Result.success(refreshedToken)
+                        }
+                    } catch (refreshError: Exception) {
+                        println("❌ Session refresh failed: ${refreshError.message}")
+                    }
+                }
+                
+                Result.failure(Exception("Logged in, but no access token—check email confirmation or RLS settings."))
+            } else {
+                println("🎉 Authentication successful!")
+                Result.success(token)
+            }
         } catch (e: Exception) {
-            println("⚠️ Sign in failed: ${e.message}")
+            println("💥 Supabase authentication error: ${e.message}")
+            e.printStackTrace()
             Result.failure(e)
         }
-
     }
+
     suspend fun loginWithEmail(emails: String, passwords: String) {
         try {
             val session = supabaseConfig.auth.signInWith(Email) {
@@ -676,6 +746,7 @@ class SupabaseRepository @Inject constructor(
                                     println("Update detected, fetching full data for device: $deviceId")
                                     try {
                                         val fullData = getScheduleJsonTable(deviceId)
+                                        println("Update detected, getScheduleJsonTable: $fullData")
                                         if (fullData.isSuccess && fullData.getOrNull() != null) {
                                             println("Successfully fetched full schedule data: ${fullData.getOrNull()}")
                                             ScheduleChange.Update(fullData.getOrNull()!!)

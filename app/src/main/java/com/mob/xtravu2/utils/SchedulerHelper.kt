@@ -65,8 +65,10 @@ fun getScheduleJsonConfigByStack(
                         event.isPlaying = true
 
                         val activeConfig = getPlaylistConfig(event.playlist_content)
-                        playbackStack.addLast(activeConfig) // push new active config
-                        return activeConfig
+                        if (activeConfig != null) {
+                            playbackStack.addLast(activeConfig) // push new active config
+                            return activeConfig
+                        }
                     }
                 }
             }
@@ -114,7 +116,7 @@ fun getScheduleJsonConfigOld(
             println("▶️ Starting schedule=${currentSchedule.priority_order}, event=${currentEvent.priority_order}")
             currentEvent.isPlaying = true
             currentSchedule.isPlaying = true
-            return getPlaylistConfig(currentEvent.playlist_content)
+            return getPlaylistConfig(currentEvent.playlist_content) ?: fallbackPlaylistConfig ?: fallbackPlaylistConfig
         }
 
         // Event already playing but check if completed
@@ -153,7 +155,7 @@ fun getScheduleJsonConfigOld(
     // 🔹 3. If event is active → pick lowest-priority one
     if (nowActiveEvents.isNotEmpty()) {
         val currentEvent = nowActiveEvents.minByOrNull { it.priority_order }!!
-        return getPlaylistConfig(currentEvent.playlist_content)
+        return getPlaylistConfig(currentEvent.playlist_content) ?: fallbackPlaylistConfig
     }
 
     // 🔹 4. Schedule active but no event → fallback
@@ -200,7 +202,7 @@ fun getScheduleJsonConfig(
     // 🔹 4. If event is active → pick lowest-priority one
     if (nowActiveEvents.isNotEmpty()) {
         val currentEvent = nowActiveEvents.minByOrNull { it.priority_order }!!
-        return getPlaylistConfig(currentEvent.playlist_content)
+        return getPlaylistConfig(currentEvent.playlist_content) ?: fallbackPlaylistConfig
     }
 
     // 🔹 5. Schedule active but no event → fallback
@@ -243,7 +245,7 @@ After 6:00 → fallback loops forever. ✅*/
     // 🔹 3. If event is active → pick lowest-priority one
     if (nowActiveEvents.isNotEmpty()) {
         val currentEvent = nowActiveEvents.minByOrNull { it.priority_order }!!
-        return getPlaylistConfig(currentEvent.playlist_content)
+        return getPlaylistConfig(currentEvent.playlist_content) ?: fallbackPlaylistConfig
     }
 
     // 🔹 4. Schedule active but no event → fallback
@@ -251,14 +253,15 @@ After 6:00 → fallback loops forever. ✅*/
 }*/
 
 
-fun getPlaylistConfig(serverConfig: PlaylistContent): PlaylistConfig{
+fun getPlaylistConfig(serverConfig: PlaylistContent?): PlaylistConfig? {
+    if (serverConfig == null) return null
 
     val fullScreenContainer = PlayerContainer(
         pos_x = 0,
         pos_y = 0,
         pos_z = 0,
-        player_width = serverConfig.playlist_width,
-        player_height = serverConfig.playlist_height,
+        player_width = serverConfig.playlist_width ?: 1920, // Default to 1920 if null
+        player_height = serverConfig.playlist_height ?: 1080, // Default to 1080 if null
         playlist = serverConfig.playlist,
         id = 0
     )

@@ -1,11 +1,17 @@
 package com.mob.xtravu2
 
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -28,8 +34,26 @@ class MainActivity : ComponentActivity() {
     // Store reference to the ViewModel for remote navigation
     private lateinit var appViewModel: AppViewModel
     
+    // Overlay permission request launcher
+    private val overlayPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            Log.d("MainActivity", "✅ Overlay permission granted")
+            // Permission granted, you can now use overlay features
+            onOverlayPermissionGranted()
+        } else {
+            Log.w("MainActivity", "❌ Overlay permission denied")
+            // Permission denied, handle accordingly
+            onOverlayPermissionDenied()
+        }
+    }
+    
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        
+        // Check and request overlay permission on app start
+        checkAndRequestOverlayPermission()
         
         setContent {
             val viewModel: AppViewModel = hiltViewModel()
@@ -240,5 +264,97 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         // Keep immersive mode active even when paused
+    }
+    
+    /**
+     * Check if overlay permission is granted
+     */
+    private fun isOverlayPermissionGranted(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Settings.canDrawOverlays(this)
+        } else {
+            true // For older versions, overlay permission is not required
+        }
+    }
+    
+    /**
+     * Check and request overlay permission if needed
+     */
+    private fun checkAndRequestOverlayPermission() {
+        if (!isOverlayPermissionGranted()) {
+            Log.d("MainActivity", "🔒 Overlay permission not granted, requesting...")
+            requestOverlayPermission()
+        } else {
+            Log.d("MainActivity", "✅ Overlay permission already granted")
+            onOverlayPermissionGranted()
+        }
+    }
+    
+    /**
+     * Request overlay permission by opening system settings
+     */
+    private fun requestOverlayPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+            overlayPermissionLauncher.launch(intent)
+        }
+    }
+    
+    /**
+     * Called when overlay permission is granted
+     */
+    private fun onOverlayPermissionGranted() {
+        Log.d("MainActivity", "🎉 Overlay permission granted - auto-launch features can now work")
+        // You can add any initialization code for overlay features here
+        // For example, start overlay services, enable auto-launch features, etc.
+        
+        // Notify the ViewModel that overlay permission is available
+        if (::appViewModel.isInitialized) {
+            // You might want to add a method in AppViewModel to handle this
+            // appViewModel.onOverlayPermissionGranted()
+        }
+    }
+    
+    /**
+     * Called when overlay permission is denied
+     */
+    private fun onOverlayPermissionDenied() {
+        Log.w("MainActivity", "⚠️ Overlay permission denied - auto-launch features will not work")
+        // You can show a dialog or notification to inform the user
+        // about the importance of this permission for auto-launch features
+        
+        // You might want to show a dialog explaining why this permission is needed
+        showOverlayPermissionDeniedDialog()
+    }
+    
+    /**
+     * Show dialog explaining why overlay permission is needed
+     */
+    private fun showOverlayPermissionDeniedDialog() {
+        // You can implement a custom dialog here or use a simple toast
+        android.widget.Toast.makeText(
+            this,
+            "Overlay permission is required for auto-launch features. Please enable it in settings.",
+            android.widget.Toast.LENGTH_LONG
+        ).show()
+    }
+    
+    /**
+     * Public method to check overlay permission status
+     * Can be called from other parts of the app
+     */
+    fun hasOverlayPermission(): Boolean {
+        return isOverlayPermissionGranted()
+    }
+    
+    /**
+     * Public method to request overlay permission
+     * Can be called from other parts of the app (e.g., settings screen)
+     */
+    fun requestOverlayPermissionFromSettings() {
+        requestOverlayPermission()
     }
 }

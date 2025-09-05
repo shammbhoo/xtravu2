@@ -7,6 +7,7 @@ import com.mob.xtravu2.data.model.Otp
 import com.mob.xtravu2.data.model.PlaylistData
 import com.mob.xtravu2.data.model.ScheduleJsonConfig
 import com.mob.xtravu2.data.repository.SupabaseRepository
+import io.github.jan.supabase.gotrue.user.UserInfo
 import io.github.jan.supabase.realtime.PostgresAction
 import kotlinx.coroutines.flow.Flow
 import javax.inject.Inject
@@ -18,6 +19,12 @@ class AuthUseCase @Inject constructor(
 ) {
     suspend fun signIn(email: String?,password: String?):Result<String?>{
         return supabaseRepository.signIn(email,password)
+    }
+    suspend fun getUserInfo(): UserInfo?{
+        return supabaseRepository.getAuthenticatedUser()
+    }
+    suspend fun ensureValidSession(): Boolean{
+        return supabaseRepository.ensureValidSession()
     }
     suspend fun getDeviceInfo() : Result<GenerateDeviceOtp?>{
         return supabaseRepository.getDevice()

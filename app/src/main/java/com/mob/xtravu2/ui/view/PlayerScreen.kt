@@ -106,8 +106,7 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
     val scope = rememberCoroutineScope()
     var showProgressbarSetting by remember { mutableStateOf(false) }
     
-    // State to control download progress bar visibility
-    var showDownloadProgress by remember { mutableStateOf(false) }
+    // State to control download progress bar visibility - removed duplicate state
     
     // State to control settings button visibility
     var showSettingsButton by remember { mutableStateOf(false) }
@@ -166,20 +165,7 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
 
     }
     
-    // Show download progress bar when downloading starts
-    LaunchedEffect(state.isDownloading) {
-        if (state.isDownloading) {
-            showDownloadProgress = true
-        }
-    }
-    
-    // Hide download progress bar after completion
-    LaunchedEffect(state.downloadCompleted) {
-        if (state.downloadCompleted && showDownloadProgress) {
-            delay(3000) // Wait 3 seconds after completion
-            showDownloadProgress = false
-        }
-    }
+    // Progress bar visibility is now controlled directly by state.isDownloading
     
     // Enable immersive mode when playlist mode is active
     LaunchedEffect(Unit) {
@@ -264,10 +250,12 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
             locationJson = json
         }
     }
-
+    LaunchedEffect(state.isAuthenticated) {
+        viewModel.getUserInfo(context)
+    }
 
     // Start telemetry data insertion when device is paired and location is available
-    LaunchedEffect(state.isSubscriptionActive, locationJson) {
+    LaunchedEffect(state.isSubscriptionActive, locationJson,state.isAuthenticated) {
         if (state.isSubscriptionActive && locationJson != null) {
             Log.d("PlaylistModeScreen", "Starting telemetry with location: $locationJson")
             startTelemetryDataInsertion(viewModel, context, locationJson!!.toGsonObject())
@@ -337,16 +325,18 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
         }
     }
 
-    LaunchedEffect(deviceId,state.isAuthenticated) {
-        if (deviceId.isNotEmpty()) {
-            Log.d("SinglePlayerModeScreen", "Starting subscription for Schedule Json: $deviceId")
+    LaunchedEffect(deviceId, state.isAuthenticated) {
+        if (deviceId.isNotEmpty() && state.isAuthenticated) {
+            Log.d("PlaylistModeScreen", "Starting subscription for Schedule Json: $deviceId")
             viewModel.subscribeToCheckScheduleJsonUpdate(context, deviceId)
         } else {
-            Log.w("SinglePlayerModeScreen", "Device ID is empty, cannot subscribe")
+            Log.w("PlaylistModeScreen", "Device ID is empty or not authenticated, cannot subscribe to schedule")
         }
     }
-    DisposableEffect(state.isAuthenticated) {
+    
+    DisposableEffect(deviceId) {
         onDispose {
+            Log.d("PlaylistModeScreen", "Stopping schedule subscription on dispose")
             viewModel.stopDeviceSubscriptionSchedule()
         }
     }
@@ -407,8 +397,8 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
             Log.d("PlaylistModeScreen", "Settings button not rendered - showSettingsButton: $showSettingsButton")
         }
         
-        // Show download progress if downloading
-        if (state.isDownloading) {
+        // Show download progress overlay only if downloading and progress bar setting is disabled
+        if (state.isDownloading && !showProgressbarSetting) {
             Log.d("PlaylistModeScreen", "Showing download overlay")
             DownloadProgressOverlay(
                 progress = state.downloadProgress,
@@ -500,18 +490,15 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
         
 
         
-        // Download progress bar at bottom - only show during active download
-        if (state.isDownloading || (showDownloadProgress && state.downloadProgress != null)) {
+        // Download progress bar at bottom - only show during active download and when progress bar setting is enabled
+        if (state.isDownloading && showProgressbarSetting) {
             Log.d("PlaylistModeScreen", "Showing download progress bar")
-            if (showProgressbarSetting){
-                DownloadProgressBar(
-                    progress = state.downloadProgress,
-                    isDownloading = state.isDownloading,
-                    isCompleted = state.downloadCompleted,
-                    modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
-                )
-            }
-
+            DownloadProgressBar(
+                progress = state.downloadProgress,
+                isDownloading = state.isDownloading,
+                isCompleted = state.downloadCompleted,
+                modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
+            )
         }
     }
 }

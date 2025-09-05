@@ -6,6 +6,7 @@ import com.mob.xtravu2.data.model.PlaylistConfig
 import com.mob.xtravu2.data.model.ScheduleJsonConfig
 import com.mob.xtravu2.data.model.User
 import com.mob.xtravu2.utils.FileDownloadManager
+import io.github.jan.supabase.gotrue.user.UserInfo
 
 data class AppState(
     val screen: Screen = Screen.Splash,
@@ -13,7 +14,6 @@ data class AppState(
     val serverUrl: String = "",
     val refreshInterval: Int = 30,
     val isAuthenticated: Boolean = false,
-    val currentUser: User? = null,
     val isLoading: Boolean = false,
     val error: String? = null,
     val isContentPlaying: Boolean = false,
@@ -32,6 +32,7 @@ data class AppState(
     val downloadCompleted: Boolean = false,
     val playlistId: String = "",
     val playlist_update_timestamp: String="",
+    val currentUser: UserInfo?=null
 )
 
 enum class Screen {
@@ -46,4 +47,6 @@ object Constants {
     const val HTMLPACKAGE = "htmlpackage"
     const val ACCESS_TOKEN="access_token"
     const val DEVICE_ID="device_id"
+    const val EMAIL = "email"
+    const val PASSWORD ="password"
 }

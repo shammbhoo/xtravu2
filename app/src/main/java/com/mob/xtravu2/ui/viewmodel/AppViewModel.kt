@@ -19,12 +19,15 @@ import com.mob.xtravu2.data.repository.SupabaseRepository
 import com.mob.xtravu2.domain.usecase.AuthUseCase
 import com.mob.xtravu2.ui.model.AppState
 import com.mob.xtravu2.ui.model.Constants.ACCESS_TOKEN
+import com.mob.xtravu2.ui.model.Constants.EMAIL
+import com.mob.xtravu2.ui.model.Constants.PASSWORD
 import com.mob.xtravu2.ui.model.Screen
 import com.mob.xtravu2.utils.DeviceInfoUtils
 import com.mob.xtravu2.utils.FileDownloadManager
 import com.mob.xtravu2.utils.SharedPreferencesManager
 import com.mob.xtravu2.utils.getScheduleJsonConfig
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -82,7 +85,7 @@ class AppViewModel @Inject constructor(
     
     // SharedPreferences methods for settings
     fun getAutoLaunchSetting(context: Context): Boolean {
-        return sharedPreferencesManager?.getAutoLaunchSetting(context) ?: false
+        return sharedPreferencesManager?.getAutoLaunchSetting(context) ?: true
     }
     
     fun saveAutoLaunchSetting(context: Context, isEnabled: Boolean) {
@@ -90,7 +93,7 @@ class AppViewModel @Inject constructor(
     }
     
     fun getShowProgressBarSetting(context: Context): Boolean {
-        return sharedPreferencesManager?.getShowProgressBarSetting(context) ?: false
+        return sharedPreferencesManager?.getShowProgressBarSetting(context) ?: true
     }
     
     fun saveShowProgressBarSetting(context: Context, isEnabled: Boolean) {
@@ -184,6 +187,7 @@ class AppViewModel @Inject constructor(
         viewModelScope.launch{
             try {
                 println("Starting subscription to device changes for: $deviceId")
+
                 // Set subscription as active
                 _uiState.update {
                     it.copy(isSubscriptionActive = true)
@@ -209,29 +213,55 @@ class AppViewModel @Inject constructor(
                     // Check if device is paired and navigate accordingly
                     if (updatedDevice.is_pair) {
                         // Device is paired, you can navigate or show success state
-                        println("Device paired successfully!")
-                        println("Device email: '${updatedDevice.device_email}'")
-                        println("Device password: '${updatedDevice.device_password}'")
-                        println("Email length: ${updatedDevice.device_email?.length}")
-                        println("Password length: ${updatedDevice.device_password?.length}")
-                        println("Email is blank: ${updatedDevice.device_email.isNullOrBlank()}")
-                        println("Password is blank: ${updatedDevice.device_password.isNullOrBlank()}")
+                        println("🎉 Device paired successfully!")
+                        println("📧 Device email: '${updatedDevice.device_email}'")
+                        println("🔑 Device password: '${updatedDevice.device_password}'")
+                        println("📏 Email length: ${updatedDevice.device_email?.length}")
+                        println("📏 Password length: ${updatedDevice.device_password?.length}")
+                        println("❓ Email is blank: ${updatedDevice.device_email.isNullOrBlank()}")
+                        println("❓ Password is blank: ${updatedDevice.device_password.isNullOrBlank()}")
                         
                         // Validate credentials before attempting sign in
                         if (!updatedDevice.device_email.isNullOrBlank() && !updatedDevice.device_password.isNullOrBlank()) {
-                            // Trim whitespace from credentials
-                            val trimmedEmail = updatedDevice.device_email.replace(Regex("^\"|\"$"), "")
-                            val trimmedPassword = updatedDevice.device_password.replace(Regex("^\"|\"$"), "")
+                            // Enhanced credential cleaning
+                            val cleanedEmail = updatedDevice.device_email
+                                .replace(Regex("^\"|\"$"), "") // Remove surrounding quotes
+                                .replace(Regex("^\\s+|\\s+$"), "") // Trim whitespace
+                                .trim()
+                            
+                            val cleanedPassword = updatedDevice.device_password
+                                .replace(Regex("^\"|\"$"), "") // Remove surrounding quotes
+                                .replace(Regex("^\\s+|\\s+$"), "") // Trim whitespace
+                                .trim()
 
-                            println("Trimmed email: $trimmedEmail")
-                            println("Trimmed password: $trimmedPassword")
-                            _uiState.update { it.copy(isSubscriptionActive = false) }
-                            signIn(context,trimmedEmail, trimmedPassword)
+                            println("🧹 Cleaned email: '$cleanedEmail' (length: ${cleanedEmail.length})")
+                            println("🧹 Cleaned password: '$cleanedPassword' (length: ${cleanedPassword.length})")
+                            
+                            // Additional validation
+                            if (cleanedEmail.isNotEmpty() && cleanedPassword.isNotEmpty() && 
+                                android.util.Patterns.EMAIL_ADDRESS.matcher(cleanedEmail).matches()) {
+                                
+                                                            _uiState.update { it.copy(isSubscriptionActive = false) }
+                            println("🚀 Starting authentication with cleaned credentials...")
+                            
+                            // Add a small delay to ensure UI state is updated before authentication
+                            kotlinx.coroutines.delay(100)
+                            
+                            signIn(context, cleanedEmail, cleanedPassword)
                             goToPlayerScreen()
+                            } else {
+                                println("❌ Invalid credentials after cleaning")
+                                _uiState.update { it.copy(
+                                    error = "Invalid device credentials format",
+                                    isSubscriptionActive = false
+                                ) }
+                            }
                         } else {
-                            println("Error: Device credentials are null or empty")
-                            _uiState.update { it.copy(error = "Device credentials not available") }
-                            _uiState.update { it.copy(isSubscriptionActive = false) }
+                            println("❌ Error: Device credentials are null or empty")
+                            _uiState.update { it.copy(
+                                error = "Device credentials not available",
+                                isSubscriptionActive = false
+                            ) }
                         }
                     } else {
                         // Device is unpaired, stop telemetry
@@ -256,7 +286,16 @@ class AppViewModel @Inject constructor(
             try {
                 println("Starting subscription to playlist changes for: $deviceId")
                 Log.d("AppViewModel", "Starting subscription to playlist changes for: $deviceId")
-
+                if (!authUseCase.ensureValidSession()){
+                    val email = sharedPreferencesManager?.getStringData(context, EMAIL)
+                    val password = sharedPreferencesManager?.getStringData(context, PASSWORD)
+                    if (!email.isNullOrBlank() && !password.isNullOrBlank()) {
+                        getRefreshAccessToke(context, email, password)
+                    } else {
+                        Log.e("AppViewModel", "No stored credentials found for refresh")
+                        _uiState.update { it.copy(error = "No stored credentials found. Please sign in again.") }
+                    }
+                }
                 // Set subscription as active
                 _uiState.update { it.copy(isSubscriptionActive = true) }
 
@@ -368,6 +407,18 @@ class AppViewModel @Inject constructor(
         viewModelScope.launch {
             viewModelScope.launch {
                 try {
+                    Log.d("AppViewModel", "Getting getScheduleJsonPlaylist ensureValidSession: ${authUseCase.ensureValidSession()}")
+                    if (!authUseCase.ensureValidSession())
+                    {
+                        val email = sharedPreferencesManager?.getStringData(context, EMAIL)
+                    val password = sharedPreferencesManager?.getStringData(context, PASSWORD)
+                    if (!email.isNullOrBlank() && !password.isNullOrBlank()) {
+                        getRefreshAccessToke(context, email, password)
+                    } else {
+                        Log.e("AppViewModel", "No stored credentials found for refresh")
+                        _uiState.update { it.copy(error = "No stored credentials found. Please sign in again.") }
+                    }
+                    }
                     Log.d("AppViewModel", "scheduleJsonConfig Getting deviceId ID: $deviceId")
                     val result = authUseCase.getScheduleJsonTable(deviceId)
 
@@ -449,13 +500,28 @@ class AppViewModel @Inject constructor(
         }
     }
 
+    private var scheduleSubscriptionJob: Job? = null
+    
     fun subscribeToCheckScheduleJsonUpdate(context: Context, deviceId: String) {
         // Cancel any existing subscription first
-        viewModelScope.launch {
+        scheduleSubscriptionJob?.cancel()
+        scheduleSubscriptionJob = viewModelScope.launch {
             try {
+
                 println("Starting Schedule subscription to playlist changes for: $deviceId")
                 Log.d("AppViewModel", "Starting Schedule subscription to playlist changes for: $deviceId")
+                Log.d("AppViewModel", "Getting subscribeToCheckScheduleJsonUpdate ensureValidSession: ${authUseCase.ensureValidSession()}")
 
+                if (!authUseCase.ensureValidSession()){
+                    val email = sharedPreferencesManager?.getStringData(context, EMAIL)
+                    val password = sharedPreferencesManager?.getStringData(context, PASSWORD)
+                    if (!email.isNullOrBlank() && !password.isNullOrBlank()) {
+                        getRefreshAccessToke(context, email, password)
+                    } else {
+                        Log.e("AppViewModel", "No stored credentials found for refresh")
+                        _uiState.update { it.copy(error = "No stored credentials found. Please sign in again.") }
+                    }
+                }
                 // Set subscription as active
                 _uiState.update { it.copy(isSubscriptionActive = true) }
 
@@ -592,7 +658,9 @@ class AppViewModel @Inject constructor(
                                 clearDownloadedScheduleData(context)
                             }
 
-                            null -> TODO()
+                            null -> {
+                                Log.d("AppViewModel", "Received null change, ignoring")
+                            }
                         }
                     }
 
@@ -670,8 +738,8 @@ class AppViewModel @Inject constructor(
                 
                 // Attempt to reconnect after a delay
                 delay(5000) // Wait 5 seconds before retrying
-                Log.d("AppViewModel", "Attempting to reconnect to subscription...")
-                subscribeToCheckDevicesForPlaylistUpdate(context, deviceId)
+                Log.d("AppViewModel", "Attempting to reconnect to schedule subscription...")
+                subscribeToCheckScheduleJsonUpdate(context, deviceId)
             }
         }
     }
@@ -683,6 +751,7 @@ class AppViewModel @Inject constructor(
     }
 
     fun stopDeviceSubscriptionSchedule(){
+        scheduleSubscriptionJob?.cancel()
         viewModelScope.launch{
             authUseCase.stopDeviceSubscriptionSchedule()
         }
@@ -711,6 +780,22 @@ class AppViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 Log.d("AppViewModel", "Getting playlist data for ID: $playlist_id")
+                Log.d("AppViewModel", "Getting playlist ensureValidSession: ${authUseCase.ensureValidSession()}")
+                if (!authUseCase.ensureValidSession()){
+                    val email = sharedPreferencesManager?.getStringData(context, EMAIL)
+                    val password = sharedPreferencesManager?.getStringData(context, PASSWORD)
+                    
+                    if (!email.isNullOrBlank() && !password.isNullOrBlank()) {
+                        getRefreshAccessToke(context, email, password)
+                    } else {
+                        Log.e("AppViewModel", "No stored credentials found for playlist data refresh")
+                        _uiState.update { it.copy(
+                            error = "No stored credentials found. Please sign in again."
+                        ) }
+                        return@launch
+                    }
+                }
+
                 val result = authUseCase.getPlaylistData(playlist_id)
 
                 result.fold(
@@ -852,6 +937,51 @@ class AppViewModel @Inject constructor(
             }
         }
     }
+    fun getUserInfo(context: Context){
+        viewModelScope.launch {
+            try {
+                println("🔍 Checking authentication status...")
+                Log.d("AppViewModel", "Getting getUserInfo ensureValidSession: ${authUseCase.ensureValidSession()}")
+
+                val isValidSession = authUseCase.ensureValidSession()
+                println("🔐 Authentication status: $isValidSession")
+                
+                if (!isValidSession) {
+                    println("🔄 Session invalid, attempting to refresh...")
+                    val email = sharedPreferencesManager?.getStringData(context, EMAIL)
+                    val password = sharedPreferencesManager?.getStringData(context, PASSWORD)
+                    
+                    if (!email.isNullOrBlank() && !password.isNullOrBlank()) {
+                        println("📧 Found stored credentials, refreshing access token...")
+                        getRefreshAccessToke(context, email, password)
+                    } else {
+                        println("❌ No stored credentials found for refresh")
+                        _uiState.update { it.copy(
+                            error = "No stored credentials found. Please sign in again."
+                        ) }
+                        return@launch
+                    }
+                }
+                
+                val userInfo = authUseCase.getUserInfo()
+                println("👤 User info retrieved: ${userInfo?.email ?: "None"}")
+                
+                if (userInfo != null) {
+                    _uiState.update { it.copy(
+                        currentUser = userInfo
+                    ) }
+                } else {
+                    println("⚠️ No user info available")
+                }
+            } catch (e: Exception) {
+                println("💥 Error in getUserInfo: ${e.message}")
+                e.printStackTrace()
+                _uiState.update { it.copy(
+                    error = "Failed to get user information: ${e.message}"
+                ) }
+            }
+        }
+    }
 
 
 
@@ -907,52 +1037,40 @@ class AppViewModel @Inject constructor(
     fun isUserAuthenticated(context: Context): Boolean {
         return sharedPreferencesManager?.hasStringData(context, ACCESS_TOKEN) ?: false
     }
-
-    fun signIn(context:Context,email: String?, password: String?) {
-        viewModelScope.launch {
-            // Validate input parameters
-            if (email.isNullOrBlank() || password.isNullOrBlank()) {
-                println("SignIn validation failed - Email: '$email', Password: '$password'")
-                _uiState.update { it.copy(
-                    isLoading = false,
-                    error = "Email and password cannot be empty"
-                ) }
-                return@launch
-            }
-
-            println("Attempting sign in with:")
-            println("  Email: '$email' (length: ${email.length})")
-            println("  Password: '$password' (length: ${password.length})")
-
-            _uiState.update { it.copy(isLoading = true, error = null) }
-
+    fun getRefreshAccessToke(context:Context,email: String,password: String){
+        viewModelScope.launch { 
             try {
+                println("🔄 Starting refresh access token process...")
+                println("📧 Email: '$email' (length: ${email.length})")
+                println("🔑 Password: '$password' (length: ${password.length})")
+                
+                _uiState.update { it.copy(isLoading = true, error = null) }
+                
                 // Use the existing AuthUseCase for sign in
                 val result = authUseCase.signIn(email, password)
 
-
-                println("Sign in result token: $result")
+                println("🔐 Sign in result: $result")
                 if (result.isSuccess) {
                     val token = result.getOrNull()
                     if (token != null) {
                         // Save token to SharedPreferences
-                        sharedPreferencesManager!!.saveStringData(context, ACCESS_TOKEN, token.toString())
-                        println("Token saved successfully: $token")
+                        sharedPreferencesManager?.saveStringData(context, PASSWORD, password)
+                        sharedPreferencesManager?.saveStringData(context, EMAIL, email)
+                        sharedPreferencesManager?.saveStringData(context, ACCESS_TOKEN, token.toString())
+                        println("✅ Token saved successfully: $token")
 
                         // Load any stored playlist data before navigating
                         startPeriodicLocalStorageCheck(context)
 
-                       // loadPlaylistFromStorage(context)
-                        //loadScheduleJsonPlaylistFromStorage(context)
                         // Update UI state and navigate to Player screen
                         _uiState.update { it.copy(
                             isLoading = false,
                             isAuthenticated = true,
                             screen = Screen.Player
                         ) }
-                        println("User authenticated successfully, navigating to Player screen")
+                        println("🎉 User authenticated successfully, navigating to Player screen")
                     } else {
-                        println("Token is null, authentication failed")
+                        println("❌ Token is null, authentication failed")
                         _uiState.update { it.copy(
                             isLoading = false,
                             error = "Authentication failed: No token received"
@@ -960,7 +1078,7 @@ class AppViewModel @Inject constructor(
                     }
                 } else {
                     val error = result.exceptionOrNull()
-                    println("Authentication error: $error")
+                    println("❌ Authentication error: $error")
                     _uiState.update { it.copy(
                         isLoading = false,
                         error = "Authentication failed: ${error?.message ?: "Unknown error"}"
@@ -968,14 +1086,100 @@ class AppViewModel @Inject constructor(
                 }
 
             } catch (e: Exception) {
-                println("Sign in error: ${e.message}")
-                println("Error type: ${e.javaClass.simpleName}")
+                println("💥 Sign in error: ${e.message}")
+                println("🔍 Error type: ${e.javaClass.simpleName}")
                 e.printStackTrace()
                 _uiState.update { it.copy(
                     isLoading = false,
                     error = "Sign in failed: ${e.message}"
                 ) }
             }
+        }
+
+    }
+
+    fun signIn(context:Context,email: String?, password: String?) {
+        viewModelScope.launch {
+            // Validate input parameters
+            if (email.isNullOrBlank() || password.isNullOrBlank()) {
+                println("❌ SignIn validation failed - Email: '$email', Password: '$password'")
+                _uiState.update { it.copy(
+                    isLoading = false,
+                    error = "Email and password cannot be empty"
+                ) }
+                return@launch
+            }
+
+            println("🚀 Attempting sign in with:")
+            println("  📧 Email: '$email' (length: ${email.length})")
+            println("  🔑 Password: '$password' (length: ${password.length})")
+
+            _uiState.update { it.copy(isLoading = true, error = null) }
+
+            // Retry mechanism for authentication
+            var retryCount = 0
+            val maxRetries = 3
+            var lastError: Exception? = null
+
+            while (retryCount < maxRetries) {
+                try {
+                    println("🔄 Authentication attempt ${retryCount + 1}/$maxRetries")
+                    
+                    // Use the existing AuthUseCase for sign in
+                    val result = authUseCase.signIn(email, password)
+
+                    println("🔐 Sign in result: $result")
+                    if (result.isSuccess) {
+                        val token = result.getOrNull()
+                        if (token != null) {
+                            // Save token to SharedPreferences
+                            sharedPreferencesManager!!.saveStringData(context, PASSWORD, password)
+                            sharedPreferencesManager!!.saveStringData(context, EMAIL, email)
+                            sharedPreferencesManager!!.saveStringData(context, ACCESS_TOKEN, token.toString())
+                            println("✅ Token saved successfully: $token")
+
+                            // Load any stored playlist data before navigating
+                            startPeriodicLocalStorageCheck(context)
+
+                            // Update UI state and navigate to Player screen
+                            _uiState.update { it.copy(
+                                isLoading = false,
+                                isAuthenticated = true,
+                                screen = Screen.Player
+                            ) }
+                            println("🎉 User authenticated successfully, navigating to Player screen")
+                            return@launch // Success, exit retry loop
+                        } else {
+                            println("❌ Token is null, authentication failed")
+                            lastError = Exception("Authentication failed: No token received")
+                        }
+                    } else {
+                        val error = result.exceptionOrNull()
+                        println("❌ Authentication error: $error")
+                        lastError = (error ?: Exception("Unknown authentication error")) as Exception?
+                    }
+
+                } catch (e: Exception) {
+                    println("💥 Sign in error: ${e.message}")
+                    println("🔍 Error type: ${e.javaClass.simpleName}")
+                    e.printStackTrace()
+                    lastError = e
+                }
+
+                retryCount++
+                if (retryCount < maxRetries) {
+                    val delayMs = 1000L * retryCount // Exponential backoff
+                    println("⏳ Retrying in ${delayMs}ms...")
+                    kotlinx.coroutines.delay(delayMs)
+                }
+            }
+
+            // All retries failed
+            println("❌ All authentication attempts failed")
+            _uiState.update { it.copy(
+                isLoading = false,
+                error = "Authentication failed after $maxRetries attempts: ${lastError?.message ?: "Unknown error"}"
+            ) }
         }
     }
 
@@ -1620,7 +1824,7 @@ class AppViewModel @Inject constructor(
         println("ScheduleJsonConfig Data::$config")
         val updatedScheduleJsonPlaylist = config.schedule_json!!.map { scheduleJson ->
             val updatedEvents = scheduleJson.events.map { event ->
-                val updatedSchedulePlaylist = event.playlist_content.playlist.map { item ->
+                val updatedSchedulePlaylist = event.playlist_content?.playlist?.map { item ->
                     when (item.type.lowercase()) {
                         "image", "video" -> {
                             val filename = getFilenameFromUrl(
@@ -1636,11 +1840,11 @@ class AppViewModel @Inject constructor(
                         }
                         else -> item
                     }
-                }
+                } ?: emptyList()
                 println("updatedSchedulePlaylist::$updatedSchedulePlaylist")
                 // ✅ return updated Event with all required parameters
                 event.copy(
-                    playlist_content = event.playlist_content.copy(
+                    playlist_content = event.playlist_content?.copy(
                         playlist = updatedSchedulePlaylist
                     ),
                     repeated = event.repeated ?: "" // Provide default value if null
@@ -1824,12 +2028,26 @@ class AppViewModel @Inject constructor(
             
             while (true) {
                 try {
+                    Log.d("AppViewModel", "Getting startTelemetryDataInsertion ensureValidSession: ${authUseCase.ensureValidSession()}")
+
+                    if (!authUseCase.ensureValidSession()){
+                        val email = sharedPreferencesManager?.getStringData(context, EMAIL)
+                    val password = sharedPreferencesManager?.getStringData(context, PASSWORD)
+                    if (!email.isNullOrBlank() && !password.isNullOrBlank()) {
+                        getRefreshAccessToke(context, email, password)
+                    } else {
+                        Log.e("AppViewModel", "No stored credentials found for refresh")
+                        _uiState.update { it.copy(error = "No stored credentials found. Please sign in again.") }
+                    }
+                    }
                     // Collect device telemetry data
                     val availableStorage = DeviceInfoUtils.getAvailableStorageGB()
                     val availableMemory = DeviceInfoUtils.getAvailableMemoryGB(context)
                     val currentTimestamp = DeviceInfoUtils.getCurrentTimestamp()
                     val screenResulution = DeviceInfoUtils.getScreenResolutionJson(context as Activity)
+                    val userInfo=uiState.value.currentUser
 
+                    println("current user info::$userInfo")
                     println("screenResulution::$screenResulution")
                     println("location::$location")
                     
