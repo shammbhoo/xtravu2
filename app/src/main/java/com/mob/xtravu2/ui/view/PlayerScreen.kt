@@ -314,11 +314,32 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
         }
     }
 
+    // Re-subscribe when device comes back from sleep mode
+    LaunchedEffect(Unit) {
+        // Monitor app lifecycle and re-establish subscriptions when needed
+        while (true) {
+            delay(30000) // Check every 30 seconds
+            if (deviceId.isNotEmpty() && state.isAuthenticated) {
+                Log.d("PlaylistModeScreen", "Checking subscription health...")
+                viewModel.checkAndReconnectSubscriptions(context, deviceId)
+            }
+        }
+    }
+
+    // Handle app lifecycle events
+    LaunchedEffect(Unit) {
+        // Call onAppResumed when the screen is first displayed
+        if (deviceId.isNotEmpty()) {
+            viewModel.onAppResumed(context, deviceId)
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
             viewModel.stopDeviceSubscription()
         }
     }
+    
     LaunchedEffect(deviceId,state.isAuthenticated) {
         if (deviceId.isNotEmpty()) {
             viewModel.getScheduleJsonPlaylist(context,deviceId)

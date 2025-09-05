@@ -66,5 +66,8 @@ class AuthUseCase @Inject constructor(
         return supabaseRepository.getScheduleJsonTable(deviceId)
     }
 
+    suspend fun forceReconnect() {
+        supabaseRepository.forceReconnect()
+    }
 
 } 

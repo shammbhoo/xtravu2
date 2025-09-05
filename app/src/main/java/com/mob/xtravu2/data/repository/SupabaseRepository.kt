@@ -365,17 +365,30 @@ class SupabaseRepository @Inject constructor(
 
 
 
-   fun subscribeToCheckDevicesForPlaylistUpdate(deviceId: String): Flow<Devices> {
+       fun subscribeToCheckDevicesForPlaylistUpdate(deviceId: String): Flow<Devices> {
         return flow {
             while (true) {
                 try {
-                    // Ensure realtime connection
-                    supabaseConfig.realtime.connect()
+                    Log.d("SupabaseRepository", "Starting playlist subscription for device: $deviceId")
+                    
+                    // Ensure realtime connection with retry logic
+                    try {
+                        supabaseConfig.realtime.connect()
+                        Log.d("SupabaseRepository", "Realtime connection established for playlist")
+                    } catch (e: Exception) {
+                        Log.e("SupabaseRepository", "Failed to connect to realtime: ${e.message}", e)
+                        delay(2000) // Wait before retry
+                        continue
+                    }
 
                     // Remove previous channel if exists
                     deviceChannel?.let {
-                        it.unsubscribe()
-                        supabaseConfig.realtime.removeChannel(it)
+                        try {
+                            it.unsubscribe()
+                            supabaseConfig.realtime.removeChannel(it)
+                        } catch (e: Exception) {
+                            Log.w("SupabaseRepository", "Error removing previous channel: ${e.message}")
+                        }
                     }
 
                     val channel = supabaseConfig.realtime.channel("realtime:public:devices")
@@ -425,6 +438,47 @@ class SupabaseRepository @Inject constructor(
             it.unsubscribe()
             supabaseConfig.realtime.removeChannel(it)
             deviceChannel = null
+        }
+    }
+
+    // Force reconnection to realtime
+    suspend fun forceReconnect() {
+        try {
+            Log.d("SupabaseRepository", "Forcing realtime reconnection...")
+            
+            // Clean up existing channels
+            deviceChannel?.let {
+                try {
+                    it.unsubscribe()
+                    supabaseConfig.realtime.removeChannel(it)
+                } catch (e: Exception) {
+                    Log.w("SupabaseRepository", "Error cleaning up device channel: ${e.message}")
+                }
+            }
+            
+            deviceChannelForSchedule?.let {
+                try {
+                    it.unsubscribe()
+                    supabaseConfig.realtime.removeChannel(it)
+                } catch (e: Exception) {
+                    Log.w("SupabaseRepository", "Error cleaning up schedule channel: ${e.message}")
+                }
+            }
+            
+            // Force disconnect and reconnect
+            try {
+                supabaseConfig.realtime.disconnect()
+                delay(1000) // Wait a bit
+                supabaseConfig.realtime.connect()
+                Log.d("SupabaseRepository", "Realtime reconnected successfully")
+            } catch (e: Exception) {
+                Log.e("SupabaseRepository", "Error during reconnection: ${e.message}", e)
+                throw e
+            }
+            
+        } catch (e: Exception) {
+            Log.e("SupabaseRepository", "Failed to force reconnect: ${e.message}", e)
+            throw e
         }
     }
 
@@ -492,13 +546,26 @@ class SupabaseRepository @Inject constructor(
         return flow {
             while (true) {
                 try {
-                    // Ensure realtime connection
-                    supabaseConfig.realtime.connect()
+                    Log.d("SupabaseRepository", "Starting schedule subscription for device: $deviceId")
+                    
+                    // Ensure realtime connection with retry logic
+                    try {
+                        supabaseConfig.realtime.connect()
+                        Log.d("SupabaseRepository", "Realtime connection established for schedule")
+                    } catch (e: Exception) {
+                        Log.e("SupabaseRepository", "Failed to connect to realtime: ${e.message}", e)
+                        delay(2000) // Wait before retry
+                        continue
+                    }
 
                     // Remove previous channel if exists
                     deviceChannelForSchedule?.let {
-                        it.unsubscribe()
-                        supabaseConfig.realtime.removeChannel(it)
+                        try {
+                            it.unsubscribe()
+                            supabaseConfig.realtime.removeChannel(it)
+                        } catch (e: Exception) {
+                            Log.w("SupabaseRepository", "Error removing previous schedule channel: ${e.message}")
+                        }
                     }
 
                     val channel = supabaseConfig.realtime.channel("realtime:public:schedule_json")

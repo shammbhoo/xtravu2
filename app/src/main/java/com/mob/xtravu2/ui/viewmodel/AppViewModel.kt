@@ -286,6 +286,8 @@ class AppViewModel @Inject constructor(
             try {
                 println("Starting subscription to playlist changes for: $deviceId")
                 Log.d("AppViewModel", "Starting subscription to playlist changes for: $deviceId")
+                
+                // Ensure valid session before subscribing
                 if (!authUseCase.ensureValidSession()){
                     val email = sharedPreferencesManager?.getStringData(context, EMAIL)
                     val password = sharedPreferencesManager?.getStringData(context, PASSWORD)
@@ -294,8 +296,10 @@ class AppViewModel @Inject constructor(
                     } else {
                         Log.e("AppViewModel", "No stored credentials found for refresh")
                         _uiState.update { it.copy(error = "No stored credentials found. Please sign in again.") }
+                        return@launch
                     }
                 }
+                
                 // Set subscription as active
                 _uiState.update { it.copy(isSubscriptionActive = true) }
 
@@ -512,6 +516,7 @@ class AppViewModel @Inject constructor(
                 Log.d("AppViewModel", "Starting Schedule subscription to playlist changes for: $deviceId")
                 Log.d("AppViewModel", "Getting subscribeToCheckScheduleJsonUpdate ensureValidSession: ${authUseCase.ensureValidSession()}")
 
+                // Ensure valid session before subscribing
                 if (!authUseCase.ensureValidSession()){
                     val email = sharedPreferencesManager?.getStringData(context, EMAIL)
                     val password = sharedPreferencesManager?.getStringData(context, PASSWORD)
@@ -520,8 +525,10 @@ class AppViewModel @Inject constructor(
                     } else {
                         Log.e("AppViewModel", "No stored credentials found for refresh")
                         _uiState.update { it.copy(error = "No stored credentials found. Please sign in again.") }
+                        return@launch
                     }
                 }
+                
                 // Set subscription as active
                 _uiState.update { it.copy(isSubscriptionActive = true) }
 
@@ -936,6 +943,85 @@ class AppViewModel @Inject constructor(
                 Log.e("AppViewModel", "Error checking subscription status: ${e.message}", e)
             }
         }
+    }
+
+    // Method to check and reconnect subscriptions after sleep mode
+    fun checkAndReconnectSubscriptions(context: Context, deviceId: String) {
+        viewModelScope.launch {
+            try {
+                Log.d("AppViewModel", "Checking subscription health for device: $deviceId")
+                
+                // Check if subscriptions are still active
+                val isSubscriptionActive = _uiState.value.isSubscriptionActive
+                
+                if (!isSubscriptionActive) {
+                    Log.d("AppViewModel", "Subscription inactive, reconnecting...")
+                    
+                    // Force reconnection at repository level first
+                    try {
+                        authUseCase.forceReconnect()
+                        Log.d("AppViewModel", "Repository reconnection successful")
+                    } catch (e: Exception) {
+                        Log.w("AppViewModel", "Repository reconnection failed, continuing with subscription restart: ${e.message}")
+                    }
+                    
+                    // Re-establish playlist subscription
+                    subscribeToCheckDevicesForPlaylistUpdate(context, deviceId)
+                    
+                    // Re-establish schedule subscription
+                    subscribeToCheckScheduleJsonUpdate(context, deviceId)
+                    
+                    Log.d("AppViewModel", "Subscriptions reconnected successfully")
+                } else {
+                    Log.d("AppViewModel", "Subscriptions are still active, no reconnection needed")
+                }
+                
+            } catch (e: Exception) {
+                Log.e("AppViewModel", "Error checking/reconnecting subscriptions: ${e.message}", e)
+                
+                // Force reconnection on error
+                try {
+                    Log.d("AppViewModel", "Forcing subscription reconnection due to error...")
+                    
+                    // Force repository reconnection
+                    try {
+                        authUseCase.forceReconnect()
+                    } catch (repoError: Exception) {
+                        Log.w("AppViewModel", "Repository force reconnect failed: ${repoError.message}")
+                    }
+                    
+                    subscribeToCheckDevicesForPlaylistUpdate(context, deviceId)
+                    subscribeToCheckScheduleJsonUpdate(context, deviceId)
+                } catch (reconnectError: Exception) {
+                    Log.e("AppViewModel", "Failed to force reconnection: ${reconnectError.message}", reconnectError)
+                }
+            }
+        }
+    }
+
+    // Method to handle app resume from sleep mode
+    fun onAppResumed(context: Context, deviceId: String) {
+        viewModelScope.launch {
+            try {
+                Log.d("AppViewModel", "App resumed, checking subscription status...")
+                
+                // Small delay to ensure app is fully resumed
+                delay(2000)
+                
+                // Force reconnection check
+                checkAndReconnectSubscriptions(context, deviceId)
+                
+            } catch (e: Exception) {
+                Log.e("AppViewModel", "Error handling app resume: ${e.message}", e)
+            }
+        }
+    }
+
+    // Method to handle app pause (going to sleep)
+    fun onAppPaused() {
+        Log.d("AppViewModel", "App paused, subscriptions will be checked on resume")
+        // Don't stop subscriptions immediately, let them continue in background
+        // The checkAndReconnectSubscriptions will handle reconnection on resume
     }
     fun getUserInfo(context: Context){
         viewModelScope.launch {
