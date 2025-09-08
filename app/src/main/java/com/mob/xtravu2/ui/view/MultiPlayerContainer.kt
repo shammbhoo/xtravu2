@@ -36,7 +36,6 @@ import com.mob.xtravu2.ui.viewmodel.AppViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
 @Composable
 fun MultiPlayerContainer(
     playerContainers: List<PlayerContainer>,
@@ -44,12 +43,11 @@ fun MultiPlayerContainer(
     modifier: Modifier = Modifier
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
-    
-    // Sort containers by z-index for proper layering and filter out containers with null/empty playlists
+
     val sortedContainers = playerContainers
-        .filter { !it.playlist.isNullOrEmpty() } // Only include containers with valid playlists
+        .filter { !it.playlist.isNullOrEmpty() }
         .sortedBy { it.pos_z }
-    
+
     Box(modifier = modifier.fillMaxSize()) {
         sortedContainers.forEach { container ->
             PlayerContainer(
@@ -80,124 +78,89 @@ fun PlayerContainer(
 ) {
     var currentIndex by remember { mutableStateOf(0) }
     var playbackJob by remember { mutableStateOf<Job?>(null) }
-    var restartCycle by remember { mutableStateOf(0) } // Track restart cycles
+    var restartCycle by remember { mutableStateOf(0) }
+    var shouldAdvance by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    
-    // Ensure currentIndex is always within bounds
-    LaunchedEffect(container.playlist, currentIndex) {
-        if (!container.playlist.isNullOrEmpty() && currentIndex >= container.playlist.size) {
-            currentIndex = 0
-        }
-    }
-    
+
     fun playNextItem() {
         playbackJob?.cancel()
-        
-        // Add null safety check for playlist
-        if (container.playlist.isNullOrEmpty()) {
-            println("❌ Playlist is null or empty, cannot play next item")
-            return
-        }
-        
-        // Ensure currentIndex is within bounds before proceeding
-        if (currentIndex >= container.playlist.size) {
-            println("⚠️ Current index $currentIndex is out of bounds, resetting to 0")
-            currentIndex = 0
-        }
-        
+
+        if (container.playlist.isNullOrEmpty()) return
+        if (currentIndex >= container.playlist.size) currentIndex = 0
+
         val item = container.playlist.getOrNull(currentIndex) ?: return
-        
-        // Debug logging
-        println("🎬 Playing item: ${item.name} (${item.type}) at index $currentIndex, duration: ${item.duration}s, playlist size: ${container.playlist.size}")
-        println("📋 Full playlist: ${container.playlist.mapIndexed { idx, it -> "$idx:${it.name}" }.joinToString(", ")}")
-        
+        println("🎬 Playing item: ${item.name} (${item.type}) at index $currentIndex")
+
+        // Create coroutine job for ALL item types to respect duration
         playbackJob = scope.launch {
             val delayDuration = (item.duration.toDoubleOrNull() ?: 5.0) * 1000
-            println("⏱️ Waiting ${delayDuration}ms for item: ${item.name}")
+            println("⏱️ Playing ${item.name} for ${delayDuration}ms (duration: ${item.duration})")
             delay(delayDuration.toLong())
-            
-            // For single item playlist, restart the same item (index 0)
-            // For multiple items, move to next item or loop back to start
-            if (container.playlist.size == 1) {
-                // Single item playlist - restart the same item
-                println("🔄 Single item playlist - restarting item: ${item.name}")
-                currentIndex = 0
-                restartCycle++ // Increment restart cycle to force video recreation
-            } else {
-                // Multiple items - move to next or loop back
-                val nextIndex = if (currentIndex + 1 < container.playlist.size) {
-                    currentIndex + 1
-                } else {
-                    0
-                }
-                println("➡️ Moving from index $currentIndex to $nextIndex (playlist size: ${container.playlist.size})")
-                currentIndex = nextIndex
-            }
-            
-            println("🔄 Calling playNextItem() again with new index: $currentIndex")
-            playNextItem()
+
+            // Signal that we should advance to next item
+            shouldAdvance = true
+            println("🔄 Signaling to advance to next item")
         }
     }
-    
-    // Start playback automatically - use a stable key to prevent unnecessary restarts
+
+    // Start playback when playlist changes
     LaunchedEffect(container.playlist?.size ?: 0) {
-        println("🚀 LaunchedEffect triggered - playlist size: ${container.playlist?.size ?: 0}")
         if (!container.playlist.isNullOrEmpty()) {
             currentIndex = 0
-            println("🎬 Starting playback with ${container.playlist.size} items")
+            shouldAdvance = false
             playNextItem()
-        } else {
-            currentIndex = 0
-            println("❌ No playlist items available")
         }
     }
-    
-    // Handle lifecycle
+
+    // Watch for shouldAdvance changes and advance to next item
+    LaunchedEffect(shouldAdvance) {
+        if (shouldAdvance && !container.playlist.isNullOrEmpty()) {
+            val nextIndex = if (currentIndex + 1 < container.playlist.size) currentIndex + 1 else 0
+            currentIndex = nextIndex
+            shouldAdvance = false
+            println("🔄 Advanced to next item at index: $currentIndex")
+            playNextItem()
+        }
+    }
+
+    // Lifecycle handling
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_PAUSE -> {
-                    if (container.playlist?.getOrNull(currentIndex)?.type == "video" && currentIndex < (container.playlist?.size ?: 0)) {
-                        playbackJob?.cancel()
-                    }
-                }
-                Lifecycle.Event.ON_RESUME -> {
-                    if (!container.playlist.isNullOrEmpty() && currentIndex < container.playlist.size) {
-                        playNextItem()
-                    }
-                }
+                Lifecycle.Event.ON_PAUSE -> playbackJob?.cancel()
+                Lifecycle.Event.ON_RESUME -> if (!container.playlist.isNullOrEmpty()) playNextItem()
                 else -> {}
             }
         }
-        
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             playbackJob?.cancel()
         }
     }
-    
-    Box(
-        modifier = modifier
-            .background(Color.Black)
-    ) {
+
+    Box(modifier = modifier.background(Color.Black)) {
         if (!container.playlist.isNullOrEmpty() && currentIndex < container.playlist.size) {
-            val currentItem = container.playlist.getOrNull(currentIndex)
-            currentItem?.let { item ->
-                when (item.type.toPlaylistItemType()) {
-                    PlaylistItemType.IMAGE -> ImagePlayer(item = item)
-                    PlaylistItemType.VIDEO -> VideoPlayer(
-                        item = item, 
-                        restartKey = restartCycle,
-                        container = container,
-                        currentIndex = currentIndex,
-                        onIndexChange = { newIndex -> currentIndex = newIndex },
-                        onRestartCycleChange = { newCycle -> restartCycle = newCycle },
-                        onPlayNext = { playNextItem() }
-                    )
-                    PlaylistItemType.WEBPAGE -> WebPagePlayer(item = item)
-                    PlaylistItemType.HTMLPACKAGE -> HtmlPackagePlayer(item = item)
-                }
+            val currentItem = container.playlist[currentIndex]
+            println("🖼️ Rendering item at index $currentIndex: ${currentItem.name} (${currentItem.type})")
+            when (currentItem.type.toPlaylistItemType()) {
+                PlaylistItemType.IMAGE -> ImagePlayer(item = currentItem)
+                PlaylistItemType.VIDEO -> VideoPlayer(
+                    item = currentItem,
+                    restartKey = currentIndex, // Use currentIndex as key to recreate VideoPlayer
+                    container = container,
+                    currentIndex = currentIndex,
+                    onIndexChange = { newIndex -> currentIndex = newIndex },
+                    onRestartCycleChange = { newCycle -> restartCycle = newCycle },
+                    onPlayNext = {
+                        // Advance index here
+                        currentIndex =
+                            if (currentIndex + 1 < container.playlist.size) currentIndex + 1 else 0
+                        playNextItem()
+                    }
+                )
+                PlaylistItemType.WEBPAGE -> WebPagePlayer(item = currentItem)
+                PlaylistItemType.HTMLPACKAGE -> HtmlPackagePlayer(item = currentItem)
             }
         }
     }
@@ -215,7 +178,7 @@ fun ImagePlayer(item: PlaylistItem) {
 
 @Composable
 fun VideoPlayer(
-    item: PlaylistItem, 
+    item: PlaylistItem,
     restartKey: Int = 0,
     container: PlayerContainer,
     currentIndex: Int,
@@ -225,9 +188,9 @@ fun VideoPlayer(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    
-    // Use key() modifier to force recomposition when restartKey changes
+
     key(restartKey) {
+        println("🎬 Creating VideoPlayer with key: $restartKey for video: ${item.name}")
         AndroidView(
             factory = { context ->
                 android.widget.VideoView(context).apply {
@@ -236,60 +199,30 @@ fun VideoPlayer(
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
                     setVideoPath(item.url)
+
                     setOnPreparedListener { mediaPlayer ->
                         mediaPlayer.isLooping = false
                         mediaPlayer.start()
-                        println("🎥 Video started: ${item.name} (restart key: $restartKey)")
-                        println("🎥 Video duration: ${mediaPlayer.duration}ms, expected: ${item.duration}s")
+                        println("🎥 Video started: ${item.name}")
                     }
+
                     setOnCompletionListener {
-                        println("🎥 Video completed: ${item.name} - triggering immediate next item")
-                        // Video completed, trigger next item immediately
-                        scope.launch {
-                            // Move to next item immediately
-                            if (container.playlist.size == 1) {
-                                // Single item playlist - restart the same item
-                                println("🔄 Single item playlist - restarting item: ${item.name}")
-                                onIndexChange(0)
-                                onRestartCycleChange(restartKey + 1)
-                            } else {
-                                // Multiple items - move to next or loop back
-                                val nextIndex = if (currentIndex + 1 < container.playlist.size) {
-                                    currentIndex + 1
-                                } else {
-                                    0
-                                }
-                                println("➡️ Video completed - moving from index $currentIndex to $nextIndex (playlist size: ${container.playlist.size})")
-                                onIndexChange(nextIndex)
-                                println("🔄 Video completion - calling playNextItem() with new index: $nextIndex")
-                            }
-                            onPlayNext()
+                        println("🎥 Video completed: ${item.name}")
+                        // If video ends before duration, restart it to fill the time
+                        val videoDuration = item.duration.toDoubleOrNull() ?: 5.0
+                        val videoLengthMs = duration
+                        if (videoLengthMs > 0 && videoLengthMs < (videoDuration * 1000)) {
+                            println("🔄 Video is shorter than duration, restarting to fill time")
+                            start()
                         }
                     }
+
                     setOnErrorListener { _, what, extra ->
-                        println("🎥 Video error: ${item.name}, what: $what, extra: $extra")
-                        false
-                    }
-                    
-                    // Override key handling to allow remote navigation to work
-                    setOnKeyListener { view, keyCode, event ->
-                        android.util.Log.d("VideoPlayer", "🎥 VideoView key event: $keyCode, action: ${event.action}")
-                        when (keyCode) {
-                            android.view.KeyEvent.KEYCODE_DPAD_UP,
-                            android.view.KeyEvent.KEYCODE_DPAD_DOWN,
-                            android.view.KeyEvent.KEYCODE_DPAD_LEFT,
-                            android.view.KeyEvent.KEYCODE_DPAD_RIGHT,
-                            android.view.KeyEvent.KEYCODE_DPAD_CENTER -> {
-                                // Don't consume these keys - let them bubble up to MainActivity
-                                android.util.Log.d("VideoPlayer", "🎯 Not consuming DPAD key: $keyCode")
-                                false
-                            }
-                            else -> {
-                                // Let VideoView handle other keys (like media controls)
-                                android.util.Log.d("VideoPlayer", "🎮 Handling other key: $keyCode")
-                                onKeyDown(keyCode, event)
-                            }
+                        println("❌ Video error: ${item.name}, what=$what, extra=$extra")
+                        scope.launch {
+                            onPlayNext() // ✅ Skip to next if error
                         }
+                        true
                     }
                 }
             },
@@ -300,92 +233,47 @@ fun VideoPlayer(
 
 @Composable
 fun WebPagePlayer(item: PlaylistItem) {
-    val context = LocalContext.current
-    
     AndroidView(
-            factory = { context ->
-                WebView(context).apply {
-                    layoutParams = ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
-                    webViewClient = WebViewClient()
-                    settings.apply {
-                        javaScriptEnabled = true
-                        domStorageEnabled = true
-                        loadWithOverviewMode = true
-                        useWideViewPort = true
-                    }
-                    loadUrl(item.url)
-                    
-                    // Override key handling to allow remote navigation to work
-                    setOnKeyListener { view, keyCode, event ->
-                        android.util.Log.d("WebPagePlayer", "🌐 WebView key event: $keyCode, action: ${event.action}")
-                        when (keyCode) {
-                            android.view.KeyEvent.KEYCODE_DPAD_UP,
-                            android.view.KeyEvent.KEYCODE_DPAD_DOWN,
-                            android.view.KeyEvent.KEYCODE_DPAD_LEFT,
-                            android.view.KeyEvent.KEYCODE_DPAD_RIGHT,
-                            android.view.KeyEvent.KEYCODE_DPAD_CENTER -> {
-                                // Don't consume these keys - let them bubble up to MainActivity
-                                android.util.Log.d("WebPagePlayer", "🎯 Not consuming DPAD key: $keyCode")
-                                false
-                            }
-                            else -> {
-                                // Let WebView handle other keys
-                                android.util.Log.d("WebPagePlayer", "🎮 Handling other key: $keyCode")
-                                onKeyDown(keyCode, event)
-                            }
-                        }
-                    }
+        factory = { context ->
+            WebView(context).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                webViewClient = WebViewClient()
+                settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    loadWithOverviewMode = true
+                    useWideViewPort = true
                 }
-            },
-            modifier = Modifier.fillMaxSize()
-        )
+                loadUrl(item.url)
+            }
+        },
+        modifier = Modifier.fillMaxSize()
+    )
 }
 
 @Composable
 fun HtmlPackagePlayer(item: PlaylistItem) {
-    val context = LocalContext.current
-    
     AndroidView(
-            factory = { context ->
-                WebView(context).apply {
-                    layoutParams = ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
-                    webViewClient = WebViewClient()
-                    settings.apply {
-                        javaScriptEnabled = true
-                        domStorageEnabled = true
-                        allowFileAccess = true
-                        allowContentAccess = true
-                    }
-                    loadUrl(item.url)
-                    
-                    // Override key handling to allow remote navigation to work
-                    setOnKeyListener { view, keyCode, event ->
-                        android.util.Log.d("WebPagePlayer", "🌐 WebView key event: $keyCode, action: ${event.action}")
-                        when (keyCode) {
-                            android.view.KeyEvent.KEYCODE_DPAD_UP,
-                            android.view.KeyEvent.KEYCODE_DPAD_DOWN,
-                            android.view.KeyEvent.KEYCODE_DPAD_LEFT,
-                            android.view.KeyEvent.KEYCODE_DPAD_RIGHT,
-                            android.view.KeyEvent.KEYCODE_DPAD_CENTER -> {
-                                // Don't consume these keys - let them bubble up to MainActivity
-                                android.util.Log.d("WebPagePlayer", "🎯 Not consuming DPAD key: $keyCode")
-                                false
-                            }
-                            else -> {
-                                // Let WebView handle other keys
-                                android.util.Log.d("WebPagePlayer", "🎮 Handling other key: $keyCode")
-                                onKeyDown(keyCode, event)
-                            }
-                        }
-                    }
+        factory = { context ->
+            WebView(context).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                webViewClient = WebViewClient()
+                settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    allowFileAccess = true
+                    allowContentAccess = true
                 }
-            },
-            modifier = Modifier.fillMaxSize()
-        )
+                loadUrl(item.url)
+            }
+        },
+        modifier = Modifier.fillMaxSize()
+    )
 }
+

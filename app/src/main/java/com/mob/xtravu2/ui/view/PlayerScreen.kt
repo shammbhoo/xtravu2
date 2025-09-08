@@ -60,6 +60,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -371,6 +372,21 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
                 " ${state.downloadProgress}")
 
     }
+    
+    // Watch for download completion and playerContainers changes to trigger immediate UI refresh
+    // Combined LaunchedEffect to avoid multiple effects and prevent unnecessary recreations
+    LaunchedEffect(state.downloadCompleted, state.playerContainers) {
+        Log.d("PlaylistModeScreen", "Download completion or playerContainers changed - completed: ${state.downloadCompleted}, containers: ${state.playerContainers.size}")
+        
+        // Force UI refresh when download completes or containers change
+        if (state.downloadCompleted && state.playerContainers.isNotEmpty()) {
+            Log.d("PlaylistModeScreen", "🎬 Download completed with ${state.playerContainers.size} containers - UI should refresh immediately")
+            // The UI will automatically recompose due to state change - no need for additional calls
+        } else if (state.playerContainers.isNotEmpty()) {
+            Log.d("PlaylistModeScreen", "🎬 PlayerContainers updated - triggering immediate UI refresh")
+            // This will cause the UI to recompose and show the MultiPlayerContainer
+        }
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -430,11 +446,19 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
         // Multi-player container - this is the only content we want to show
         if (state.playerContainers.isNotEmpty()) {
             Log.d("PlaylistModeScreen", "Rendering playlist view - containers: ${state.playerContainers.size}, completed: ${state.downloadCompleted}")
-            MultiPlayerContainer(
-                playerContainers = state.playerContainers,
-                viewModel = viewModel,
-                modifier = Modifier.fillMaxSize()
-            )
+            // Use a comprehensive key that includes content changes, not just size
+            // Create a unique key based on container content (positions, URLs, etc.)
+            val containerKey = state.playerContainers.joinToString("|") { container ->
+                "${container.id}_${container.pos_x}_${container.pos_y}_${container.pos_z}_${container.playlist.size}_${container.playlist.joinToString(",") { item -> item.url }}"
+            }
+            Log.d("PlaylistModeScreen", "Container key: $containerKey")
+            key(containerKey) { // Force recomposition when containers or their content change
+                MultiPlayerContainer(
+                    playerContainers = state.playerContainers,
+                    viewModel = viewModel,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
         
         // Transparent overlay to capture touch events even when videos are playing
