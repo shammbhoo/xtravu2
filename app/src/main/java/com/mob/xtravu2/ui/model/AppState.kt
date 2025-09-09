@@ -32,7 +32,8 @@ data class AppState(
     val downloadCompleted: Boolean = false,
     val playlistId: String = "",
     val playlist_update_timestamp: String="",
-    val currentUser: UserInfo?=null
+    val currentUser: String?=null,
+    val isScheduleSubscriptionActive: Boolean = false
 )
 
 enum class Screen {

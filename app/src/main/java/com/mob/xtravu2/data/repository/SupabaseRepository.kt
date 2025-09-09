@@ -489,6 +489,24 @@ class SupabaseRepository @Inject constructor(
             deviceChannelForSchedule = null
         }
     }
+    
+    suspend fun testRealtimeConnection(): Boolean {
+        return try {
+            Log.d("SupabaseRepository", "Testing realtime connection...")
+            
+            // Test connection by creating a simple test channel
+            val testChannel = supabaseConfig.realtime.channel("test_connection_${System.currentTimeMillis()}")
+            testChannel.subscribe(blockUntilSubscribed = true)
+            testChannel.unsubscribe()
+            supabaseConfig.realtime.removeChannel(testChannel)
+            
+            Log.d("SupabaseRepository", "Realtime connection test successful")
+            true
+        } catch (e: Exception) {
+            Log.w("SupabaseRepository", "Realtime connection test failed: ${e.message}")
+            false
+        }
+    }
 
 
     suspend fun getPlaylistChangeData(playlist_id: String): Result<PlaylistData?> {

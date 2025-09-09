@@ -9,6 +9,7 @@ import android.provider.Settings
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,6 +25,7 @@ import com.mob.xtravu2.ui.view.PlayerScreen
 import com.mob.xtravu2.ui.view.SettingsScreen
 import com.mob.xtravu2.ui.view.SplashScreen
 import com.mob.xtravu2.ui.viewmodel.AppViewModel
+import com.mob.xtravu2.utils.WakeLockManager
 import android.util.Log
 import android.view.KeyEvent
 
@@ -51,6 +53,12 @@ class MainActivity : ComponentActivity() {
     
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        
+        // Initialize wake lock manager to prevent device sleep
+        WakeLockManager.initialize(this)
+        
+        // Keep screen awake while app is running
+        keepScreenAwake()
         
         // Check and request overlay permission on app start
         checkAndRequestOverlayPermission()
@@ -255,6 +263,8 @@ class MainActivity : ComponentActivity() {
     
     override fun onResume() {
         super.onResume()
+        // Acquire wake lock when activity resumes
+        WakeLockManager.acquireWakeLock()
         // Re-enable immersive mode when activity resumes with a small delay
         window.decorView.post {
             enableImmersiveMode()
@@ -264,6 +274,13 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         // Keep immersive mode active even when paused
+        // Note: We don't release wake lock on pause to keep screen awake
+    }
+    
+    override fun onDestroy() {
+        super.onDestroy()
+        // Release wake lock when activity is destroyed
+        WakeLockManager.cleanup()
     }
     
     /**
@@ -356,5 +373,22 @@ class MainActivity : ComponentActivity() {
      */
     fun requestOverlayPermissionFromSettings() {
         requestOverlayPermission()
+    }
+    
+    
+    /**
+     * Keep screen awake using window flags
+     */
+    private fun keepScreenAwake() {
+        try {
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            )
+            Log.d("MainActivity", "Screen awake flags set - screen will stay on")
+        } catch (e: Exception) {
+            Log.e("MainActivity", "Error setting screen awake flags: ${e.message}", e)
+        }
     }
 }

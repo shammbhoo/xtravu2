@@ -24,6 +24,7 @@ package com.mob.xtravu2.ui.view
 
 import android.Manifest
 import android.util.Log
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -174,6 +175,11 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
         kotlinx.coroutines.delay(100)
         try {
             ImmersiveModeUtils.enableStickyImmersiveMode(activity)
+            // Ensure screen stays awake when player is active
+            activity.window.addFlags(
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+            )
+            android.util.Log.d("PlaylistModeScreen", "Screen awake flag set for player mode")
         } catch (e: Exception) {
             // Log error but don't crash
             android.util.Log.e("PlaylistModeScreen", "Error enabling immersive mode: ${e.message}")
@@ -266,7 +272,7 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
     }
     
     // Start telemetry without location after timeout if device is paired
-    LaunchedEffect(state.isSubscriptionActive) {
+    LaunchedEffect(state.isAuthenticated) {
         if (state.isSubscriptionActive && locationJson == null) {
             // Wait 10 seconds for location, then start telemetry without it
             delay(10000)
@@ -318,11 +324,29 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
     // Re-subscribe when device comes back from sleep mode
     LaunchedEffect(Unit) {
         // Monitor app lifecycle and re-establish subscriptions when needed
+        var consecutiveFailures = 0
+        val maxFailures = 3
+        
         while (true) {
-            delay(30000) // Check every 30 seconds
-            if (deviceId.isNotEmpty() && state.isAuthenticated) {
-                Log.d("PlaylistModeScreen", "Checking subscription health...")
-                viewModel.checkAndReconnectSubscriptions(context, deviceId)
+            try {
+                delay(30000) // Check every 30 seconds
+                if (deviceId.isNotEmpty() && state.isAuthenticated) {
+                    Log.d("PlaylistModeScreen", "Checking subscription health... (attempt ${consecutiveFailures + 1})")
+                    viewModel.checkAndReconnectSubscriptions(context, deviceId)
+                    consecutiveFailures = 0 // Reset on successful check
+                } else {
+                    Log.d("PlaylistModeScreen", "Skipping subscription check - deviceId: ${deviceId.isNotEmpty()}, authenticated: ${state.isAuthenticated}")
+                }
+            } catch (e: Exception) {
+                consecutiveFailures++
+                Log.e("PlaylistModeScreen", "Error in subscription health check (failure $consecutiveFailures): ${e.message}", e)
+                
+                // If we have too many consecutive failures, increase the delay
+                if (consecutiveFailures >= maxFailures) {
+                    Log.w("PlaylistModeScreen", "Too many consecutive failures, increasing check interval to 2 minutes")
+                    delay(120000) // Wait 2 minutes before next check
+                    consecutiveFailures = 0 // Reset after extended delay
+                }
             }
         }
     }

@@ -530,7 +530,7 @@ class AppViewModel @Inject constructor(
                 }
                 
                 // Set subscription as active
-                _uiState.update { it.copy(isSubscriptionActive = true) }
+                _uiState.update { it.copy(isScheduleSubscriptionActive = true) }
 
                 // Use the subscription method that listens to device changes
                 Log.d("AppViewModel", "About to collect from Schedule subscription flow...")
@@ -671,69 +671,13 @@ class AppViewModel @Inject constructor(
                         }
                     }
 
-
-
-
-
-
-/*
-                authUseCase.subscribeToCheckScheduleJsonUpdate(deviceId).collect { scheduleJsonConfig ->
-                    println("Received playlist update: $scheduleJsonConfig")
-                    Log.d("AppViewModel", "COLLECT: Received Schedule Json list update: $scheduleJsonConfig")
-
-                    // Update UI state with device information
-                    if (scheduleJsonConfig!=null){
-                        println("C$scheduleJsonConfig")
-                        // Check if playlist has been updated by comparing timestamps
-                        val newTimestamp = scheduleJsonConfig.schedule_json_timestamp ?: ""
-
-
-
-                        val storedTimestamp = sharedPreferencesManager?.getStringData(context, "schedule_json_timestamp") ?: ""
-
-                        Log.d("AppViewModel", "🕐 ScheduleJson Timestamp comparison - New: '$newTimestamp', Stored: '$storedTimestamp'")
-
-                        if (newTimestamp.isNotEmpty() && newTimestamp != storedTimestamp) {
-                            Log.d("AppViewModel", "🔄 ScheduleJson Playlist timestamp changed, getting new playlist data")
-
-                            // Save the new timestamp
-                            sharedPreferencesManager?.saveStringData(context, "schedule_json_timestamp", newTimestamp)
-
-                            // Get new playlist data
-                            scheduleJsonConfig.device_id?.let { device_id ->
-                                if (device_id.isNotEmpty()) {
-                                    Log.d("AppViewModel", "COLLECT: Getting playlist data from ScheduleJson Table: $device_id")
-                                    scheduleJsonConfig.schedule_json.let { scheduleJsons ->
-                                        getPlaylistDataFromScheduleJsonData(context, scheduleJsonConfig)
-                                    }
-                                }
-                                else {
-
-                                    Log.w("AppViewModel", "COLLECT: No Schedule is applied for this device")
-                                }
-                            } ?: run {
-                                Log.w("AppViewModel", "COLLECT: device_id is null")
-                            }
-                        } else if (newTimestamp.isNotEmpty() && newTimestamp == storedTimestamp) {
-                            Log.d("AppViewModel", "⏭️ Schedule timestamp unchanged, skipping playlist fetch")
-                        } else {
-                            Log.w("AppViewModel", "⚠️ Invalid timestamp data - New: '$newTimestamp'")
-                        }
-                    }
-                    else {
-                        Log.d("AppViewModel", "COLLECT: Schedule not found")
-
-                    }
-                }
-*/
-
             } catch (e: Exception) {
                 println("Error subscribing to playlist changes: ${e.message}")
                 Log.e("AppViewModel", "Error Schedule changes: ${e.message}", e)
                 e.printStackTrace()
                 
                 // Set subscription as inactive on error
-                _uiState.update { it.copy(isSubscriptionActive = false) }
+                _uiState.update { it.copy(isScheduleSubscriptionActive = false) }
                 
                 // Log specific error details for debugging
                 when (e) {
@@ -944,6 +888,22 @@ class AppViewModel @Inject constructor(
             }
         }
     }
+    
+    // Method to test if subscriptions are actually working by testing the connection
+    suspend fun testSubscriptionHealth(): Boolean {
+        return try {
+            Log.d("AppViewModel", "Testing subscription health...")
+            
+            // Test realtime connection
+            authUseCase.testRealtimeConnection()
+            
+            Log.d("AppViewModel", "Subscription health test passed")
+            true
+        } catch (e: Exception) {
+            Log.w("AppViewModel", "Subscription health test failed: ${e.message}")
+            false
+        }
+    }
 
     // Method to check and reconnect subscriptions after sleep mode
     fun checkAndReconnectSubscriptions(context: Context, deviceId: String) {
@@ -951,12 +911,22 @@ class AppViewModel @Inject constructor(
             try {
                 Log.d("AppViewModel", "Checking subscription health for device: $deviceId")
                 
-                // Check if subscriptions are still active
-                val isSubscriptionActive = _uiState.value.isSubscriptionActive
+                val currentState = _uiState.value
                 
-                if (!isSubscriptionActive) {
-                    Log.d("AppViewModel", "Subscription inactive, reconnecting...")
-                    
+                // Check if subscriptions are actually active
+                val isPlaylistActive = currentState.isSubscriptionActive
+                val isScheduleActive = currentState.isScheduleSubscriptionActive
+                
+                Log.d("AppViewModel", "Current subscription state - Playlist: $isPlaylistActive, Schedule: $isScheduleActive")
+                
+                // Test actual connection health
+                val connectionHealthy = testSubscriptionHealth()
+                Log.d("AppViewModel", "Connection health test result: $connectionHealthy")
+                
+                // Only reconnect if subscriptions are inactive OR connection is unhealthy
+                if (!isPlaylistActive || !isScheduleActive || !connectionHealthy) {
+                    Log.d("AppViewModel", "Subscription inactive or unhealthy, reconnecting...")
+
                     // Force reconnection at repository level first
                     try {
                         authUseCase.forceReconnect()
@@ -964,16 +934,22 @@ class AppViewModel @Inject constructor(
                     } catch (e: Exception) {
                         Log.w("AppViewModel", "Repository reconnection failed, continuing with subscription restart: ${e.message}")
                     }
-                    
-                    // Re-establish playlist subscription
-                    subscribeToCheckDevicesForPlaylistUpdate(context, deviceId)
-                    
-                    // Re-establish schedule subscription
-                    subscribeToCheckScheduleJsonUpdate(context, deviceId)
-                    
+
+                    // Re-establish playlist subscription only if inactive or unhealthy
+                    if (!isPlaylistActive || !connectionHealthy) {
+                        Log.d("AppViewModel", "Re-establishing playlist subscription")
+                        subscribeToCheckDevicesForPlaylistUpdate(context, deviceId)
+                    }
+
+                    // Re-establish schedule subscription only if inactive or unhealthy
+                    if (!isScheduleActive || !connectionHealthy) {
+                        Log.d("AppViewModel", "Re-establishing schedule subscription")
+                        subscribeToCheckScheduleJsonUpdate(context, deviceId)
+                    }
+
                     Log.d("AppViewModel", "Subscriptions reconnected successfully")
                 } else {
-                    Log.d("AppViewModel", "Subscriptions are still active, no reconnection needed")
+                    Log.d("AppViewModel", "Subscriptions are active and healthy, no reconnection needed")
                 }
                 
             } catch (e: Exception) {
@@ -989,6 +965,12 @@ class AppViewModel @Inject constructor(
                     } catch (repoError: Exception) {
                         Log.w("AppViewModel", "Repository force reconnect failed: ${repoError.message}")
                     }
+                    
+                    // Reset subscription states and reconnect
+                    _uiState.update { it.copy(
+                        isSubscriptionActive = false,
+                        isScheduleSubscriptionActive = false
+                    ) }
                     
                     subscribeToCheckDevicesForPlaylistUpdate(context, deviceId)
                     subscribeToCheckScheduleJsonUpdate(context, deviceId)
@@ -1054,8 +1036,9 @@ class AppViewModel @Inject constructor(
                 
                 if (userInfo != null) {
                     _uiState.update { it.copy(
-                        currentUser = userInfo
+                        currentUser = Gson().toJson(userInfo)
                     ) }
+                    sharedPreferencesManager!!.saveUserInfo(context,Gson().toJson(userInfo))
                 } else {
                     println("⚠️ No user info available")
                 }
@@ -1560,16 +1543,20 @@ class AppViewModel @Inject constructor(
                      playlistConfig
                  }*/
                  println("scheduleJsonConfig::$scheduleJsonConfig")
+                 println("scheduleJsonConfig::"+ Gson().toJson(scheduleJsonConfig))
+                 println("playlistConfig::"+ Gson().toJson(playlistConfig))
                  println("playlistConfig::$playlistConfig")
 
                  val storedConfig =getScheduleJsonConfig(scheduleJsonConfig,playlistConfig)
 
                  println("storedConfig::$storedConfig")
-
+                 println("storedConfig::"+ Gson().toJson(storedConfig))
 
                  if (storedConfig != null && (downloadStatus || scheduleDownloadStatus)) {
                      Log.d("AppViewModel", "loadLocalStorageDataFromScheduleOrPlaylistFound stored Schedule Json with ${storedConfig!!.playlist.size} containers")
-                     if (storedConfig.playlist.isNullOrEmpty()){
+
+
+                     if (storedConfig.playlist.isNullOrEmpty()||storedConfig.playlist[0].playlist.isNullOrEmpty()){//each event have only playlist cant multiple playlist
                          _uiState.update { it.copy(
                              isPlaylistMode = false,
                              playerContainers = emptyList(),
@@ -2152,11 +2139,23 @@ class AppViewModel @Inject constructor(
                     val availableMemory = DeviceInfoUtils.getAvailableMemoryGB(context)
                     val currentTimestamp = DeviceInfoUtils.getCurrentTimestamp()
                     val screenResulution = DeviceInfoUtils.getScreenResolutionJson(context as Activity)
-                    val userInfo=uiState.value.currentUser
-
+                    val userInfo=sharedPreferencesManager!!.getUserInfo(context)
                     println("current user info::$userInfo")
+                    println("userInfo:::"+userInfo)
+                     var organizationId=""
+                    try {
+
+                        val jsonObj= JSONObject(userInfo)
+                        organizationId=jsonObj.getJSONObject("appMetadata").getJSONObject("organisation_id").getString("content")
+                    }
+                    catch (e: Exception){
+                        e.printStackTrace()
+                    }
+
+
                     println("screenResulution::$screenResulution")
                     println("location::$location")
+                    println("organizationId::$organizationId")
                     
                     println("Collected telemetry data - Storage: ${availableStorage}GB, Memory: ${availableMemory}GB, Time: $currentTimestamp")
                     
@@ -2167,7 +2166,8 @@ class AppViewModel @Inject constructor(
                         memory = availableMemory,
                         storage = availableStorage,
                         location = location, // Use descriptive fallback if location is null
-                        screen_resolution = screenResulution
+                        screen_resolution = screenResulution,
+                        organisation_id = organizationId
                     )
                     
                     println("Sending telemetry data to Supabase: $telemetryData")

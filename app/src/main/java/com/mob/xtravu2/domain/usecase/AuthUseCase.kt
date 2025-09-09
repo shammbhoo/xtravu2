@@ -69,5 +69,9 @@ class AuthUseCase @Inject constructor(
     suspend fun forceReconnect() {
         supabaseRepository.forceReconnect()
     }
+    
+    suspend fun testRealtimeConnection(): Boolean {
+        return supabaseRepository.testRealtimeConnection()
+    }
 
 } 
