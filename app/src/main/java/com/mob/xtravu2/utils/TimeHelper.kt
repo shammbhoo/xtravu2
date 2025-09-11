@@ -75,12 +75,17 @@ fun parseToLocalDateTime(dateTimeStr: String): Calendar {
 }
 
 fun isNowWithinRange(startTime: String, endTime: String): Boolean {
+    println("startTime::$startTime and endTime::$endTime")
     val format = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.getDefault())
 
     val startDate: Date = format.parse(startTime)!!
     val endDate: Date = format.parse(endTime)!!
 
     val now = Date() // current local device time
+
+    println("startDate::$startDate and endDate::$endDate")
+
+    println("now::$now")
 
     return now.after(startDate) && now.before(endDate)
 }

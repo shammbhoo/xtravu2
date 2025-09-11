@@ -20,7 +20,6 @@ import com.mob.xtravu2.utils.SharedPreferencesManager
 
 
 class WakeMonitorService : Service() {
-    lateinit var sessionManager: SharedPreferencesManager
     private var isAppInBackground = false
     private val handler = Handler(Looper.getMainLooper())
     private var reopenRunnable: Runnable? = null
@@ -51,7 +50,9 @@ class WakeMonitorService : Service() {
         override fun onReceive(context: Context, intent: Intent) {
             Log.d(TAG, "Received intent: ${intent.action}")
             try {
-
+                // Initialize SharedPreferencesManager
+                val sessionManager = SharedPreferencesManager()
+                
                 Log.d(TAG, "Received intent sessionManager.isAutoLunch: ${sessionManager.getAutoLaunchSetting(context)}")
 
                 when (intent.action) {

@@ -1,6 +1,15 @@
 <resources>
     <string name="app_name">xtravu 2.0</string>
-    <string name="onboarding_title">Nothing to show here</string>
+    <string name="onboarding_title">Lets’s add some awesome content here</string>
     <string name="onboarding_subtitle">Go to Settings>> Manage Playlist to add content to display here</string>
     <string name="settings_button">Settings</string>
+    <string name="enter_a_password">Enter Password to access settings</string>
+    <string name="sing_in_button">Sign In</string>
+    <string name="bydefaultPassword">By default the password is 000000.</string>
+    <string name="change_password">Change Password</string>
+    <string name="press">Press</string>
+    <string name="to_go_back">to go back</string>
+    <string name="update">Update</string>
+    <string name="re_enter_new_password">Re-enter New Password</string>
+    <string name="enter_new_password">Enter New Password</string>
 </resources>

@@ -21,14 +21,18 @@ data class PlaylistData(
 )
 
 
-
+@SuppressLint("UnsafeOptInUsageError")
+@Serializable
 data class PlaylistConfig(
     val player_type: String,
     val version: Int,
     val playlist: List<PlayerContainer>
 )
 
+
 // New data model that matches the actual server response
+@SuppressLint("UnsafeOptInUsageError")
+@Serializable
 data class ServerPlaylistConfig(
     val playlist: List<PlaylistItem>,
     val playlist_width: Int,
@@ -57,18 +61,19 @@ data class PlayerContainer(
 @SuppressLint("UnsafeOptInUsageError")
 @Serializable
 data class PlaylistItem(
-    val name: String,
-    val subTitle: String,
-    val url: String,
-    val thumbnailImage: String,
-    val type: String,
-    val duration: String,
-    val resize_mode: String,
-    val orientation: String,
-    val deviceId: String,
-    val lastModified: String,
-    val priority_order: Int
+    val name: String? = null,
+    val subTitle: String? = null,
+    val url: String? = null,
+    val thumbnailImage: String? = null,
+    val type: String? = null,
+    val duration: String? = null,
+    val resize_mode: String? = null,
+    val orientation: String? = null,
+    val deviceId: String? = null,
+    val lastModified: String? = null,
+    val priority_order: Int? = null
 )
+
 
 enum class PlaylistItemType {
     IMAGE, VIDEO, WEBPAGE, HTMLPACKAGE

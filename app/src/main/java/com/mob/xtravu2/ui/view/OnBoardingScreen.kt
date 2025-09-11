@@ -3,6 +3,7 @@ package com.mob.xtravu2.ui.view
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -28,12 +29,13 @@ fun OnBoardingScreenContent(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.White)
-    ) {
+    )
+    {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+            horizontalAlignment = Alignment.Start
         ) {
             // Header with logo and app name
             Row(
@@ -45,23 +47,25 @@ fun OnBoardingScreenContent(
                 Image(
                     painter = painterResource(id = R.drawable.ic_xtravu_logo),
                     contentDescription = "Xtravu Logo",
-                    modifier = Modifier.size(100.dp)
+                    modifier = Modifier.size(200.dp, height = 80.dp)
                 )
             }
             
-            Spacer(modifier = Modifier.weight(1f))
+
             
             // Main content area
             Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(bottom = 100.dp)
-            ) {
+                horizontalAlignment = Alignment.Start,
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.Center
+            )
+            {
                 Text(
                     text = stringResource(R.string.onboarding_title),
                     fontSize = 28.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFF374151), // Dark gray
-                    textAlign = TextAlign.Center
+                    textAlign = TextAlign.Start
                 )
                 
                 Spacer(modifier = Modifier.height(16.dp))
@@ -71,7 +75,7 @@ fun OnBoardingScreenContent(
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Normal,
                     color = Color(0xFF374151), // Dark gray
-                    textAlign = TextAlign.Center,
+                    textAlign = TextAlign.Start,
                     lineHeight = 24.sp
                    )
                 
@@ -102,13 +106,14 @@ fun OnBoardingScreenContent(
                             text = stringResource(R.string.settings_button),
                             color = Color.White,
                             fontSize = 16.sp,
+                            modifier = Modifier.fillMaxWidth().padding(start = 8.dp),
                             fontWeight = FontWeight.Medium
                         )
                     }
                 }
             }
             
-            Spacer(modifier = Modifier.weight(1f))
+
         }
     }
 }
@@ -120,7 +125,7 @@ fun OnBoardingScreen(viewModel: AppViewModel) {
     )
 }
 
-@Preview(showBackground = true)
+@Preview(showBackground = true, widthDp = 640, heightDp = 360)
 @Composable
 fun OnBoardingScreenPreview() {
     OnBoardingScreenContent(

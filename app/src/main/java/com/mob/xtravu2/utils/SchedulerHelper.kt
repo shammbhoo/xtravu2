@@ -1,5 +1,6 @@
 package com.mob.xtravu2.utils
 
+import com.google.gson.Gson
 import com.mob.xtravu2.data.model.PlayerContainer
 import com.mob.xtravu2.data.model.PlaylistConfig
 import com.mob.xtravu2.data.model.PlaylistContent
@@ -167,15 +168,13 @@ fun getScheduleJsonConfig(
 ): PlaylistConfig? {
 
     val scheduleJsonList = scheduleJsonConfig?.schedule_json ?: return fallbackPlaylistConfig
+    println("schedulehelper scheduleJsonConfig::$scheduleJsonConfig")
 
     // 🔹 1. Expand recurring events before filtering
     val expandedSchedules = scheduleJsonList.map { schedule ->
         val expandedEvents = schedule.events.map { event ->
-            // Calculate next occurrence for repeating events
-            println("before nextStart::${event.start_time} and before nextEnd::${event.end_time}")
             val nextStart = getNextOccurrence(event.start_time, event.repeated)
             val nextEnd = getNextOccurrence(event.end_time, event.repeated)
-           println("nextStart::$nextStart and nextEnd::$nextEnd")
             event.copy(
                 start_time = nextStart,
                 end_time = nextEnd
@@ -184,30 +183,28 @@ fun getScheduleJsonConfig(
         schedule.copy(events = expandedEvents)
     }
 
-    // 🔹 2. Get active schedules
-    val activeSchedules = expandedSchedules.filter { schedule ->
-        schedule.events.any { !isEventCompleted(it.start_time, it.end_time) }
-    }
+    // 🔹 2. Collect all active events across ALL schedules
+    val nowActiveEvents = expandedSchedules
+        .flatMap { it.events }
+        .filter { isNowWithinRange(it.start_time, it.end_time) }
 
-    if (activeSchedules.isEmpty()) {
-        return fallbackPlaylistConfig
-    }
+    println("nowActiveEvents::$nowActiveEvents")
 
-    // 🔹 3. Select lowest-priority active schedule
-    val currentSchedule = activeSchedules.minByOrNull { it.priority_order }!!
-    val nowActiveEvents = currentSchedule.events.filter {
-        isNowWithinRange(it.start_time, it.end_time)
-    }
-
-    // 🔹 4. If event is active → pick lowest-priority one
+    // 🔹 3. If any event is active → pick by lowest priority_order
     if (nowActiveEvents.isNotEmpty()) {
         val currentEvent = nowActiveEvents.minByOrNull { it.priority_order }!!
-        return getPlaylistConfig(currentEvent.playlist_content) ?: fallbackPlaylistConfig
+        val currentPlaylist = getPlaylistConfig(currentEvent.playlist_content)
+
+        println("currentPlaylist::$currentPlaylist")
+        return currentPlaylist
     }
 
-    // 🔹 5. Schedule active but no event → fallback
+    // 🔹 4. If no event active → fallback
     return fallbackPlaylistConfig
 }
+
+
+
 
 /*Behavior Recap
 

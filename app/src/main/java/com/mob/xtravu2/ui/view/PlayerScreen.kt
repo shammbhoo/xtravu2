@@ -315,9 +315,10 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
     Log.d("PlaylistModeScreen", "Device ID: $deviceId")
     // Subscribe to device changes only once when the screen is displayed
 
-    LaunchedEffect(deviceId) {
+    LaunchedEffect(deviceId, state.isAuthenticated) {
         if (deviceId.isNotEmpty()) {
-            viewModel.subscribeToCheckDevicesForPlaylistUpdate(context,deviceId)
+          viewModel.subscribeToCheckDevicesForPlaylistUpdate(context,deviceId)
+           // viewModel.getPlaylistData(context,"24fffcda-8c8e-46fe-8f1d-fe25ec3a2392")
         }
     }
 
@@ -473,7 +474,7 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
             // Use a comprehensive key that includes content changes, not just size
             // Create a unique key based on container content (positions, URLs, etc.)
             val containerKey = state.playerContainers.joinToString("|") { container ->
-                "${container.id}_${container.pos_x}_${container.pos_y}_${container.pos_z}_${container.playlist.size}_${container.playlist.joinToString(",") { item -> item.url }}"
+                "${container.id}_${container.pos_x}_${container.pos_y}_${container.pos_z}_${container.playlist.size}_${container.playlist.joinToString(",") { item -> item.url!! }}"
             }
             Log.d("PlaylistModeScreen", "Container key: $containerKey")
             key(containerKey) { // Force recomposition when containers or their content change
@@ -487,29 +488,26 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
         
         // Transparent overlay to capture touch events even when videos are playing
         // This ensures the settings button can be triggered even during video playback
-        if (state.playerContainers.isNotEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(Unit) {
-                        detectTapGestures(
-                            onTap = {
-                                // Re-enable immersive mode on any touch
-                                try {
-                                    ImmersiveModeUtils.enableStickyImmersiveMode(activity)
-                                } catch (e: Exception) {
-                                    // Log error but don't crash
-                                    android.util.Log.e("PlaylistModeScreen", "Error re-enabling immersive mode on touch: ${e.message}")
-                                }
-                                // Show settings button on touch
-                                showSettingsButtonTemporarily()
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = {
+                            // Re-enable immersive mode on any touch
+                            try {
+                                ImmersiveModeUtils.enableStickyImmersiveMode(activity)
+                            } catch (e: Exception) {
+                                // Log error but don't crash
+                                android.util.Log.e("PlaylistModeScreen", "Error re-enabling immersive mode on touch: ${e.message}")
                             }
-                        )
-                    }
-                    .zIndex(999f) // High z-index to ensure it's above video players
-            )
-        }
-        
+                            // Show settings button on touch
+                            showSettingsButtonTemporarily()
+                        }
+                    )
+                }
+                .zIndex(999f) // High z-index to ensure it's above video players
+        )
         if (state.playerContainers.isEmpty()) {
             Log.d("PlaylistModeScreen", "No player containers available yet")
             

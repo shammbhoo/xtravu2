@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
 import javax.inject.Inject
@@ -400,9 +401,10 @@ class SupabaseRepository @Inject constructor(
                         filter = "device_id=eq.$deviceId"
                     }
                         .filter { action ->
+                            Log.d("SupabaseRepository", "Received action: ${action.javaClass.simpleName} for device: $deviceId")
                             action is PostgresAction.Insert || action is PostgresAction.Update
                         }
-                        .map { action ->
+                        .mapNotNull { action ->
                             val record = when (action) {
                                 is PostgresAction.Insert -> action.record
                                 is PostgresAction.Update -> action.record
@@ -411,15 +413,32 @@ class SupabaseRepository @Inject constructor(
 
                             if (record.isEmpty()) {
                                 Log.w("SupabaseRepository", "Empty record received")
+                                return@mapNotNull null
                             }
 
-                            val gson = Gson()
-                            gson.fromJson(record.toString(), Devices::class.java)
+                            try {
+                                Log.d("SupabaseRepository", "Record data: $record")
+                                val jsonString="$record"
+                                val gson = Gson()
+                                val devices = gson.fromJson(jsonString, Devices::class.java)
+
+                                println("Device ID: ${devices.device_id}")
+                                println("Display Name: ${devices.display_name}")
+                                println("Resolution: ${devices.screen_resolution?.width}x${devices.screen_resolution?.height}")
+                                println("Schedule Name: ${devices.schedule_state?.getOrNull(0)?.schedule_name}")
+
+                                Log.d("SupabaseRepository", "Successfully parsed device data: $devices")
+                                devices
+                            } catch (e: Exception) {
+                                Log.e("SupabaseRepository", "Failed to parse device data: ${e.message}", e)
+                                Log.e("SupabaseRepository", "Record data: $record")
+                                null
+                            }
                         }
 
                     // Subscribe to channel
                     channel.subscribe(blockUntilSubscribed = true)
-                    Log.d("SupabaseRepository", "Channel subscribed successfully")
+                    Log.d("SupabaseRepository", "Channel subscribed successfully for device: $deviceId")
 
                     // Emit values until something fails
                     emitAll(flow)

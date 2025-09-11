@@ -9,12 +9,15 @@ import com.mob.xtravu2.utils.SharedPreferencesManager
 
 
 class BootReceiver : BroadcastReceiver() {
-    lateinit var sessionManager: SharedPreferencesManager
 
     override fun onReceive(context: Context, intent: Intent) {
         System.out.println("Hello Auto Launched::HIII")
 
         System.out.println("Hello Auto Launched::HIII")
+        
+        // Initialize SharedPreferencesManager
+        val sessionManager = SharedPreferencesManager()
+        
         if (sessionManager.getAutoLaunchSetting(context)){
 
             System.out.println("Hello Auto Launched::hellllloooo")

@@ -308,6 +308,12 @@ class AppViewModel @Inject constructor(
                 authUseCase.subscribeToCheckDevicesForPlaylistUpdate(deviceId).collect { updatedDevice ->
                     println("Received playlist update: $updatedDevice")
                     Log.d("AppViewModel", "COLLECT: Received playlist update: $updatedDevice")
+                    
+                    // Validate the received device data
+                    if (updatedDevice == null) {
+                        Log.w("AppViewModel", "COLLECT: Received null device data, skipping")
+                        return@collect
+                    }
 
                     // Update UI state with device information
                     _uiState.update { it.copy(
@@ -760,9 +766,15 @@ class AppViewModel @Inject constructor(
                                 val gson = Gson()
 
                                 Log.d("AppViewModel", "🔍 Raw playlist content: ${playlist.playlist_content}")
+                                    // playlist.playlist_content.toString()
+
+
+                                val rawJson = playlist.playlist_content.toString()
 
                                 // First try to parse as the actual server response structure
-                                val serverPlaylistConfig = gson.fromJson(playlist.playlist_content.toString(), ServerPlaylistConfig::class.java)
+                                val serverPlaylistConfig = gson.fromJson(rawJson, ServerPlaylistConfig::class.java)
+
+
 
                                 if (serverPlaylistConfig != null && serverPlaylistConfig.playlist.isNotEmpty()) {
                                     Log.d("AppViewModel", "✅ Successfully parsed server playlist structure with ${serverPlaylistConfig.playlist.size} items")
@@ -822,8 +834,8 @@ class AppViewModel @Inject constructor(
                                 else {
                                     // Try fallback parsing for different server response structures
                                     Log.w("AppViewModel", "Failed to parse as ServerPlaylistConfig, trying fallback parsing...")
-
-                                    val fallbackConfig = tryFallbackPlaylistParsing(playlist.playlist_content.toString())
+                                    clearDownloadedData(context)
+                                  /*  val fallbackConfig = tryFallbackPlaylistParsing(playlist.playlist_content.toString())
                                     if (fallbackConfig != null) {
                                         Log.d("AppViewModel", "✅ Fallback parsing successful with ${fallbackConfig.playlist.size} containers")
 
@@ -847,7 +859,7 @@ class AppViewModel @Inject constructor(
                                     } else {
                                         Log.e("AppViewModel", "Failed to parse server playlist structure or playlist is empty")
                                         _uiState.update { it.copy(error = "Invalid playlist data received from server") }
-                                    }
+                                    }*/
                                 }
 
                             } catch (e: Exception) {
@@ -1588,7 +1600,8 @@ class AppViewModel @Inject constructor(
                      if (validContainers.isNotEmpty()) {
                          val currentState = _uiState.value
 
-                         println("currentState.playlistConfig::"+currentState.playlistConfig)
+                         println("currentState.playlistConfig::"+ Gson().toJson(currentState.playlistConfig))
+
                          println("storedConfig::"+storedConfig)
                          if (currentState.playlistConfig==null){
                              _uiState.update {
@@ -1883,7 +1896,7 @@ class AppViewModel @Inject constructor(
                 
                 _uiState.update { it.copy(
                     playlistScheduleJsonConfig = updatedConfig,
-                   // playerContainers = validContainers, // Filter out containers with null/empty playlists
+                  //  playerContainers = validContainers, // Filter out containers with null/empty playlists
                     isPlaylistMode = true
                 ) }
                 
@@ -1911,11 +1924,11 @@ class AppViewModel @Inject constructor(
         val updatedScheduleJsonPlaylist = config.schedule_json!!.map { scheduleJson ->
             val updatedEvents = scheduleJson.events.map { event ->
                 val updatedSchedulePlaylist = event.playlist_content?.playlist?.map { item ->
-                    when (item.type.lowercase()) {
+                    when (item.type!!.lowercase()) {
                         "image", "video" -> {
                             val filename = getFilenameFromUrl(
-                                item.url,
-                                if (item.type.lowercase() == "image") "png" else "mp4"
+                                item.url!!,
+                                if (item.type!!.lowercase() == "image") "png" else "mp4"
                             )
                             val localFile = File(downloadDir, filename)
                             if (localFile.exists()) {
@@ -1951,9 +1964,9 @@ class AppViewModel @Inject constructor(
         
         val updatedPlaylist = config.playlist.map { container ->
             val updatedContainerPlaylist = container.playlist.map { item ->
-                when (item.type.lowercase()) {
+                when (item.type!!.lowercase()) {
                     "image", "video" -> {
-                        val filename = getFilenameFromUrl(item.url, if (item.type.lowercase() == "image") "png" else "mp4")
+                        val filename = getFilenameFromUrl(item.url!!, if (item.type.lowercase() == "image") "png" else "mp4")
                         val localFile = File(downloadDir, filename)
                         if (localFile.exists()) {
                             item.copy(url = localFile.absolutePath)
@@ -2496,5 +2509,34 @@ class AppViewModel @Inject constructor(
         Log.d("AppViewModel", "🕐 Playlist update check - New: '$newTimestamp', Stored: '$storedTimestamp', Needs Update: $needsUpdate")
         
         return needsUpdate
+    }
+    
+    /**
+     * Test method to verify subscription is working
+     * This can be called to check if the subscription is receiving data
+     */
+    fun testSubscriptionConnection(deviceId: String) {
+        viewModelScope.launch {
+            try {
+                Log.d("AppViewModel", "🧪 Testing subscription connection for device: $deviceId")
+                
+                // Test the connection health
+                val isHealthy = testSubscriptionHealth()
+                Log.d("AppViewModel", "🧪 Connection health: $isHealthy")
+                
+                // Check if subscription is active
+                val isActive = _uiState.value.isSubscriptionActive
+                Log.d("AppViewModel", "🧪 Subscription active: $isActive")
+                
+                if (!isHealthy || !isActive) {
+                    Log.w("AppViewModel", "🧪 Subscription test failed - Health: $isHealthy, Active: $isActive")
+                } else {
+                    Log.d("AppViewModel", "🧪 Subscription test passed")
+                }
+                
+            } catch (e: Exception) {
+                Log.e("AppViewModel", "🧪 Subscription test error: ${e.message}", e)
+            }
+        }
     }
 }

@@ -93,7 +93,7 @@ fun PlayerContainer(
 
         // Create coroutine job for ALL item types to respect duration
         playbackJob = scope.launch {
-            val delayDuration = (item.duration.toDoubleOrNull() ?: 5.0) * 1000
+            val delayDuration = (item.duration!!.toDoubleOrNull() ?: 5.0) * 1000
             println("⏱️ Playing ${item.name} for ${delayDuration}ms (duration: ${item.duration})")
             delay(delayDuration.toLong())
 
@@ -143,7 +143,7 @@ fun PlayerContainer(
         if (!container.playlist.isNullOrEmpty() && currentIndex < container.playlist.size) {
             val currentItem = container.playlist[currentIndex]
             println("🖼️ Rendering item at index $currentIndex: ${currentItem.name} (${currentItem.type})")
-            when (currentItem.type.toPlaylistItemType()) {
+            when (currentItem.type!!.toPlaylistItemType()) {
                 PlaylistItemType.IMAGE -> ImagePlayer(item = currentItem)
                 PlaylistItemType.VIDEO -> VideoPlayer(
                     item = currentItem,
@@ -209,11 +209,19 @@ fun VideoPlayer(
                     setOnCompletionListener {
                         println("🎥 Video completed: ${item.name}")
                         // If video ends before duration, restart it to fill the time
-                        val videoDuration = item.duration.toDoubleOrNull() ?: 5.0
+                        // But only if there are multiple items in the playlist
+                        val videoDuration = item.duration!!.toDoubleOrNull() ?: 5.0
                         val videoLengthMs = duration
-                        if (videoLengthMs > 0 && videoLengthMs < (videoDuration * 1000)) {
-                            println("🔄 Video is shorter than duration, restarting to fill time")
+                        val hasMultipleItems = container.playlist?.size ?: 0 > 1
+                        
+                        if (videoLengthMs > 0 && videoLengthMs < (videoDuration * 1000) && hasMultipleItems) {
+                            println("🔄 Video is shorter than duration, restarting to fill time (multiple items)")
                             start()
+                        } else {
+                            println("🔄 Video completed, advancing to next item")
+                            scope.launch {
+                                onPlayNext()
+                            }
                         }
                     }
 
@@ -247,7 +255,7 @@ fun WebPagePlayer(item: PlaylistItem) {
                     loadWithOverviewMode = true
                     useWideViewPort = true
                 }
-                loadUrl(item.url)
+                loadUrl(item.url!!)
             }
         },
         modifier = Modifier.fillMaxSize()
@@ -270,7 +278,7 @@ fun HtmlPackagePlayer(item: PlaylistItem) {
                     allowFileAccess = true
                     allowContentAccess = true
                 }
-                loadUrl(item.url)
+                loadUrl(item.url!!)
             }
         },
         modifier = Modifier.fillMaxSize()
