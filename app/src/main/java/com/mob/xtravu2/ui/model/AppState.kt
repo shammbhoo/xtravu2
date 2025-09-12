@@ -34,12 +34,19 @@ data class AppState(
     val playlist_update_timestamp: String="",
     val currentUser: String?=null,
     val isScheduleSubscriptionActive: Boolean = false
+
 )
 
 enum class Screen {
     Splash, OnBoarding, Player, Settings
 }
-
+enum class DownloadingStatus{
+    Start,
+    Downloading,
+    Completed,
+    Pause,
+    Failed
+}
 // Constants
 object Constants {
     const val VIDEO = "video"

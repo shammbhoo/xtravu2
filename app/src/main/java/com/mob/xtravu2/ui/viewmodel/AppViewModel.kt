@@ -21,12 +21,15 @@ import com.mob.xtravu2.ui.model.AppState
 import com.mob.xtravu2.ui.model.Constants.ACCESS_TOKEN
 import com.mob.xtravu2.ui.model.Constants.EMAIL
 import com.mob.xtravu2.ui.model.Constants.PASSWORD
+import com.mob.xtravu2.ui.model.DownloadingStatus
 import com.mob.xtravu2.ui.model.Screen
 import com.mob.xtravu2.utils.DeviceInfoUtils
 import com.mob.xtravu2.utils.FileDownloadManager
 import com.mob.xtravu2.utils.SharedPreferencesManager
 import com.mob.xtravu2.utils.getScheduleJsonConfig
 import dagger.hilt.android.lifecycle.HiltViewModel
+import io.github.jan.supabase.realtime.RealtimeChannel
+import io.github.jan.supabase.storage.DownloadStatus
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -77,10 +80,12 @@ class AppViewModel @Inject constructor(
 
 
     fun getDeviceId(context: Context): String {
-        return Settings.Secure.getString(
+        val deviceId=Settings.Secure.getString(
             context.contentResolver,
-            Settings.Secure.ANDROID_ID
-        )
+            Settings.Secure.ANDROID_ID)
+        sharedPreferencesManager!!.saveDeviceId(context,deviceId)
+        return deviceId
+
     }
     
     // SharedPreferences methods for settings
@@ -278,6 +283,77 @@ class AppViewModel @Inject constructor(
             }
         }
     }
+
+
+    fun updatePlaylistDownloadingStatus(context: Context, status: String) {
+        // Cancel any existing subscription first
+        viewModelScope.launch {
+            try
+            {
+                val deviceId=sharedPreferencesManager!!.getDeviceId(context)
+                println("updatePlaylistDownloadingStatus deviceId: $deviceId")
+
+                // Ensure valid session before subscribing
+                if (!authUseCase.ensureValidSession()) {
+                    val email = sharedPreferencesManager?.getStringData(context, EMAIL)
+                    val password = sharedPreferencesManager?.getStringData(context, PASSWORD)
+                    if (!email.isNullOrBlank() && !password.isNullOrBlank()) {
+                        getRefreshAccessToke(context, email, password)
+                    } else {
+                        Log.e("AppViewModel", "No stored credentials found for refresh")
+                        _uiState.update { it.copy(error = "No stored credentials found. Please sign in again.") }
+                        return@launch
+                    }
+                }
+
+              val result=  authUseCase.updatePlaylistDownloadingStatus(status, deviceId!!)
+                result.fold(onSuccess = {onSuccess->
+                    Log.d("AppViewmodel","updatePlaylistDownloadStatus updated ::$status")
+                }, onFailure = {onFailure->
+                    onFailure.printStackTrace()
+                    Log.d("AppViewModel","updatePlaylistDownloadStatus::${onFailure.message}")
+                })
+            }
+            catch (e: Exception){
+                e.printStackTrace()
+        }
+
+        }
+    }
+
+    fun updateScheduleDownloadingStatus(context: Context,status: String){
+        viewModelScope.launch {
+            try {
+            val deviceId=sharedPreferencesManager!!.getDeviceId(context)
+            println("updateScheduleDownloadingStatus deviceId: $deviceId")
+
+            // Ensure valid session before subscribing
+            if (!authUseCase.ensureValidSession()) {
+                val email = sharedPreferencesManager?.getStringData(context, EMAIL)
+                val password = sharedPreferencesManager?.getStringData(context, PASSWORD)
+                if (!email.isNullOrBlank() && !password.isNullOrBlank()) {
+                    getRefreshAccessToke(context, email, password)
+                } else {
+                    Log.e("AppViewModel", "No stored credentials found for refresh")
+                    _uiState.update { it.copy(error = "No stored credentials found. Please sign in again.") }
+                    return@launch
+                }
+            }
+            val result=authUseCase.updateScheduleDownloadingStatus(status,deviceId!!)
+            result.fold(onSuccess = {onSuccess->
+                Log.d("AppViewmodel","updateScheduleDownloadingStatus updated ::$status")
+            },
+                onFailure = {onFailure->
+                    onFailure.printStackTrace()
+                    Log.d("AppViewModel","updateScheduleDownloadingStatus::${onFailure.message}")
+                })
+        }
+        catch (e: Exception){
+            e.printStackTrace()
+        }
+      }
+    }
+
 
 
     fun subscribeToCheckDevicesForPlaylistUpdate(context: Context, deviceId: String) {
@@ -1750,21 +1826,22 @@ class AppViewModel @Inject constructor(
     fun startPlaylistDownload(context: Context?, playlistConfig: PlaylistConfig? = null) {
         val config = playlistConfig ?: _uiState.value.playlistConfig
         if (config == null || context == null || sharedPreferencesManager == null || fileDownloadManager == null) return
-
+        updatePlaylistDownloadingStatus(context, DownloadingStatus.Start.toString())
         viewModelScope.launch {
             try {
                 _uiState.update { it.copy(isDownloading = true, downloadCompleted = false) }
-
+                updatePlaylistDownloadingStatus(context, DownloadingStatus.Downloading.toString())
                 // Download all files
                 val success = fileDownloadManager.downloadPlaylistFiles(context, config) { progress ->
                     _uiState.update { it.copy(downloadProgress = progress) }
+
                 }
 
                 if (success) {
                     // Save playlist config to SharedPreferences
                     sharedPreferencesManager.savePlaylistConfig(context, config)
                     sharedPreferencesManager.saveDownloadStatus(context, true)
-
+                    updatePlaylistDownloadingStatus(context, DownloadingStatus.Completed.toString())
                     // Update UI state
                     _uiState.update { it.copy(
                         isDownloading = false,
@@ -1775,6 +1852,7 @@ class AppViewModel @Inject constructor(
                     // Reload playlist with local file paths
                     reloadPlaylistWithLocalFiles(context, config)
                 } else {
+                    updatePlaylistDownloadingStatus(context, DownloadingStatus.Failed.toString())
                     _uiState.update { it.copy(
                         isDownloading = false,
                         error = "Failed to download playlist files"
@@ -1782,6 +1860,7 @@ class AppViewModel @Inject constructor(
                 }
 
             } catch (e: Exception) {
+                updatePlaylistDownloadingStatus(context, DownloadingStatus.Failed.toString())
                 _uiState.update { it.copy(
                     isDownloading = false,
                     error = "Download error: ${e.message}"
@@ -1792,11 +1871,11 @@ class AppViewModel @Inject constructor(
     fun startScheduleJsonPlaylistDownload(context: Context?, playlistScheduleJsonConfig: ScheduleJsonConfig? = null) {
         val config = playlistScheduleJsonConfig ?: _uiState.value.playlistScheduleJsonConfig
         if (config == null || context == null || sharedPreferencesManager == null || fileDownloadManager == null) return
-        
+        updateScheduleDownloadingStatus(context, DownloadingStatus.Start.toString())
         viewModelScope.launch {
             try {
                 _uiState.update { it.copy(isDownloading = true, downloadCompleted = false) }
-                
+                updateScheduleDownloadingStatus(context, DownloadingStatus.Downloading.toString())
                 // Download all files
                 val success = fileDownloadManager.downloadScheduleJsonPlaylistFiles(context, config) { progress ->
                     _uiState.update { it.copy(downloadProgress = progress) }
@@ -1807,7 +1886,7 @@ class AppViewModel @Inject constructor(
                     println("Schedule Json Cofige file::$config")
                     sharedPreferencesManager.saveScheduleJsonConfig(context, config)
                     sharedPreferencesManager.saveScheduleDownloadStatus(context, true)
-                    
+                    updateScheduleDownloadingStatus(context, DownloadingStatus.Completed.toString())
                     // Update UI state
                     _uiState.update { it.copy(
                         isDownloading = false,
@@ -1818,6 +1897,7 @@ class AppViewModel @Inject constructor(
                     // Reload playlist with local file paths
                     reloadScheduleJsonPlaylistWithLocalFiles(context, config)
                 } else {
+                    updateScheduleDownloadingStatus(context, DownloadingStatus.Failed.toString())
                     _uiState.update { it.copy(
                         isDownloading = false,
                         error = "Failed to download Schedule Jsons files"
@@ -1826,6 +1906,7 @@ class AppViewModel @Inject constructor(
                 
             } catch (e: Exception) {
                 e.printStackTrace()
+                updateScheduleDownloadingStatus(context, DownloadingStatus.Failed.toString())
                 _uiState.update { it.copy(
                     isDownloading = false,
                     error = "Download Schedule Jsons error: ${e.message}"

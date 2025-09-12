@@ -24,6 +24,7 @@ class SharedPreferencesManager @Inject constructor() {
         private const val KEY_AUTO_LAUNCH = "auto_launch"
         private const val KEY_SHOW_PROGRESS_BAR = "show_progress_bar"
         private const val KEY_USER_INFO = "user_info"
+        private const val KEY_DEVICE_ID = "device_id"
 
     }
 
@@ -63,13 +64,23 @@ class SharedPreferencesManager @Inject constructor() {
         val prefs = getSharedPreferences(context)
         return prefs.contains(key) && !prefs.getString(key, null).isNullOrBlank()
     }
+    fun saveDeviceId(context: Context?, deviceId: String?){
+        if (context==null) return
+
+        val prefs=getSharedPreferences(context)
+        prefs.edit{
+            putString(KEY_DEVICE_ID,deviceId)
+        }
+    }
+    fun getDeviceId(context: Context): String?{
+        val prefs=getSharedPreferences(context)
+        return prefs.getString(KEY_DEVICE_ID,null)
+    }
     fun saveUserInfo(context: Context?,userInfo: String?){
         if (context==null){
             return
         }
         val prefs=getSharedPreferences(context)
-       // val gson=Gson()
-      //  val jsonString=gson.toJson(userInfo)
         prefs.edit {
             putString(KEY_USER_INFO, userInfo)
         }
@@ -80,19 +91,6 @@ class SharedPreferencesManager @Inject constructor() {
         val prefs=getSharedPreferences(context)
         val jsonString=prefs.getString(KEY_USER_INFO,null)
         return jsonString
-      /*  return if (jsonString!=null){
-            try {
-                val gson = Gson()
-                gson.fromJson(jsonString, UserInfo::class.java)
-            }
-            catch (e: Exception){
-                e.printStackTrace()
-                null
-            }
-        }
-        else{
-            null
-        }*/
     }
     
     fun savePlaylistConfig(context: Context?, playlistConfig: PlaylistConfig) {

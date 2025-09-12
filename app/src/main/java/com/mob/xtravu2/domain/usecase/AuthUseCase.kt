@@ -74,4 +74,14 @@ class AuthUseCase @Inject constructor(
         return supabaseRepository.testRealtimeConnection()
     }
 
+
+    suspend fun updatePlaylistDownloadingStatus(status:String, deviceId: String) : Result<Unit?>{
+        return supabaseRepository.updatePlaylistDownloadingStatus(status, deviceId)
+    }
+
+    suspend fun updateScheduleDownloadingStatus(status:String, deviceId: String) : Result<Unit?>{
+        return supabaseRepository.updateScheduleDownloadingStatus(status, deviceId)
+    }
+
+
 } 

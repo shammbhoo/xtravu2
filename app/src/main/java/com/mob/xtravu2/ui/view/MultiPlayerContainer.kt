@@ -212,17 +212,25 @@ fun VideoPlayer(
                         // But only if there are multiple items in the playlist
                         val videoDuration = item.duration!!.toDoubleOrNull() ?: 5.0
                         val videoLengthMs = duration
-                        val hasMultipleItems = container.playlist?.size ?: 0 > 1
-                        
-                        if (videoLengthMs > 0 && videoLengthMs < (videoDuration * 1000) && hasMultipleItems) {
+
+                        if (container.playlist.size==1){
                             println("🔄 Video is shorter than duration, restarting to fill time (multiple items)")
                             start()
-                        } else {
-                            println("🔄 Video completed, advancing to next item")
-                            scope.launch {
-                                onPlayNext()
+                        }
+                        else{
+                            val hasMultipleItems = container.playlist?.size ?: 0 > 1
+
+                            if (videoLengthMs > 0 && videoLengthMs < (videoDuration * 1000) && hasMultipleItems) {
+                                println("🔄 Video is shorter than duration, restarting to fill time (multiple items)")
+                                start()
+                            } else {
+                                println("🔄 Video completed, advancing to next item")
+                                scope.launch {
+                                    onPlayNext()
+                                }
                             }
                         }
+
                     }
 
                     setOnErrorListener { _, what, extra ->
@@ -284,4 +292,5 @@ fun HtmlPackagePlayer(item: PlaylistItem) {
         modifier = Modifier.fillMaxSize()
     )
 }
+
 

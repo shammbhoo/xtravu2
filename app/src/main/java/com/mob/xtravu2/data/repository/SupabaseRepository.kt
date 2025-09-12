@@ -197,6 +197,52 @@ class SupabaseRepository @Inject constructor(
         }
     }
 
+    //update downloading status for playlist
+    suspend fun updatePlaylistDownloadingStatus(
+        status: String,
+        deviceId: String
+    ): Result<Unit> {
+        println("Superbase repository updatePlaylistDownloadingStatus deviceId: $deviceId")
+        return try {
+            supabaseConfig.database
+                .from("devices")
+                .update(
+                    mapOf("playlist_download_status" to status) // column update
+                ) {
+                    filter {
+                        eq("device_id", deviceId) // WHERE device_id = deviceId
+                    }
+                }
+
+            Result.success(Unit)
+        } catch (e: Exception) {
+            e.printStackTrace()
+            Result.failure(e)
+        }
+    }
+    //update downloading status for playlist
+    suspend fun updateScheduleDownloadingStatus(
+        status: String,
+        deviceId: String
+    ): Result<Unit> {
+        return try {
+            supabaseConfig.database
+                .from("schedule_json")
+                .update(
+                    mapOf("schedule_download_status" to status) // column update
+                ) {
+                    filter {
+                        eq("device_id", deviceId) // WHERE device_id = deviceId
+                    }
+                }
+
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+
     suspend fun getDeviceById(deviceId: String): Result<GenerateDeviceOtp?> {
         return try {
             val response = supabaseConfig.database
