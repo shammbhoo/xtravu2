@@ -22,6 +22,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.res.stringResource
 import com.mob.xtravu2.R
 import com.mob.xtravu2.ui.viewmodel.AppViewModel
 
@@ -39,7 +40,8 @@ fun SettingsScreenContent(
     isGeneratingOtp: Boolean = false,
     error: String? = null,
     qrCodeBitmap: android.graphics.Bitmap? = null,
-    selectedButton: String = ""
+    selectedButton: String = "",
+    isPairedOtp: Boolean
 ) {
 
     Box(
@@ -111,14 +113,20 @@ fun SettingsScreenContent(
                             ShowProgressBarIllustration()
                         }
                         else -> {
-                            // Default - Device Pairing content
-                            DevicePairingContent(
-                                deviceId = deviceId,
-                                deviceOtp = deviceOtp,
-                                isGeneratingOtp = isGeneratingOtp,
-                                error = error,
-                                qrCodeBitmap = qrCodeBitmap
-                            )
+                            // Default - Device Pairing content/*  */
+                            if (isPairedOtp){
+                                AlreadyDevicePairingContent(isPairedOtp,deviceId)
+                            }
+                            else{
+                                DevicePairingContent(
+                                    deviceId = deviceId,
+                                    deviceOtp = deviceOtp,
+                                    isGeneratingOtp = isGeneratingOtp,
+                                    error = error,
+                                    qrCodeBitmap = qrCodeBitmap
+                                )
+                            }
+
                         }
                     }
                 }
@@ -129,39 +137,79 @@ fun SettingsScreenContent(
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     // Pair Device button
-                    Button(
-                        onClick = onPairDeviceClick,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(56.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (selectedButton == "pairDevice") Color(0xFF6B46C1) else Color(0xFF94A3B8)
-                        ),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
+                    if(isPairedOtp){
+                        // Paired Device Button
+                        Button(
+                            onClick = onPairDeviceClick,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(56.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (selectedButton == "pairDevice") Color(0xFF6B46C1) else Color(0xFF94A3B8)
+                            ),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        {
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_mobile),
-                                    contentDescription = "Phone",
-                                    tint = Color.White
-                                )
-                                Text(
-                                    "Pair Device",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = Color.White
-                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_mobile),
+                                        contentDescription = "Phone",
+                                        tint = Color.White
+                                    )
+                                    Text(
+                                        "Device is already paired",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color.White
+                                    )
+                                }
                             }
                         }
                     }
+                    else{
+                        Button(
+                            onClick = onPairDeviceClick,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(56.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (selectedButton == "pairDevice") Color(0xFF6B46C1) else Color(0xFF94A3B8)
+                            ),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_mobile),
+                                        contentDescription = "Phone",
+                                        tint = Color.White
+                                    )
+                                    Text(
+                                        "Pair Device",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
+                    }
+
 
                     // Change Password button
                     AnimatedVisibility(visible = false){
@@ -293,6 +341,32 @@ fun SettingsScreenContent(
     }
 }
 
+
+@Composable
+fun AlreadyDevicePairingContent(isPaired: Boolean,deviceId: String){
+    if (isPaired){
+        Spacer(modifier = Modifier.height(50.dp))
+        Text(
+            stringResource(R.string.device_id, deviceId),
+            fontSize = 12.sp,
+            color = Color.Gray,
+            textAlign = TextAlign.Center
+        )
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Text(
+            stringResource(R.string.to_unpair_this_device_go_to_https_techworksworld_com_display_and_click_unpair_device_button),
+            fontSize = 16.sp,
+            textAlign = TextAlign.Center
+        )
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+
+
+    }
+}
 // Device Pairing Content Component
 @Composable
 fun DevicePairingContent(
@@ -310,6 +384,7 @@ fun DevicePairingContent(
             .padding(16.dp),
         contentAlignment = Alignment.Center
     ) {
+
         if (isGeneratingOtp) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -326,7 +401,8 @@ fun DevicePairingContent(
                     textAlign = TextAlign.Center
                 )
             }
-        } else if (qrCodeBitmap != null) {
+        }
+        else if (qrCodeBitmap != null) {
             androidx.compose.foundation.Image(
                 bitmap = qrCodeBitmap.asImageBitmap(),
                 contentDescription = "Generated QR Code",
@@ -549,7 +625,7 @@ fun ShowProgressBarIllustration() {
 @Composable
 fun SettingsScreen(viewModel: AppViewModel) {
     val state = viewModel.uiState.collectAsState().value
-    var showProgressBar by remember { mutableStateOf(false) }
+    var showProgressBar by remember { mutableStateOf(true) }
     var autolaunch by remember { mutableStateOf(true) }
     var useSimpleQRFormat by remember { mutableStateOf(true) }
     var selectedButton by remember { mutableStateOf("pairDevice") }
@@ -618,17 +694,19 @@ fun SettingsScreen(viewModel: AppViewModel) {
         isGeneratingOtp = state.isGeneratingOtp,
         error = state.error, // Pass the error state
         qrCodeBitmap = state.qrCodeBitmap,
-        selectedButton = selectedButton
+        selectedButton = selectedButton,
+        isPairedOtp = viewModel.uiState.value.isAuthenticated
     )
 }
 
 
-@Preview(showBackground = true)
+@Preview(showBackground = true, widthDp = 660, heightDp = 340)
 @Composable
 fun SettingsScreenPreview() {
     var autolaunch by remember { mutableStateOf(true) }
-    var showProgressBar by remember { mutableStateOf(false) }
+    var showProgressBar by remember { mutableStateOf(true) }
     var selectedButton by remember { mutableStateOf("pairDevice") }
+    var isPairedOtp by remember { mutableStateOf(true) }
 
     MaterialTheme {
         SettingsScreenContent(
@@ -646,7 +724,8 @@ fun SettingsScreenPreview() {
             isGeneratingOtp = false,
             error = null,
             qrCodeBitmap = null,
-            selectedButton = selectedButton
+            selectedButton = selectedButton,
+            isPairedOtp = isPairedOtp
         )
     }
 }

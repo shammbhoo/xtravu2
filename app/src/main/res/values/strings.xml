@@ -12,4 +12,6 @@
     <string name="update">Update</string>
     <string name="re_enter_new_password">Re-enter New Password</string>
     <string name="enter_new_password">Enter New Password</string>
+    <string name="to_unpair_this_device_go_to_https_techworksworld_com_display_and_click_unpair_device_button">To unpair this device, go to https://techworksworld.com/display and click unpair device button</string>
+    <string name="device_id">Device ID: %1$s</string>
 </resources>

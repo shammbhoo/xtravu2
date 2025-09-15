@@ -4,9 +4,7 @@ import android.graphics.Bitmap
 import com.mob.xtravu2.data.model.PlayerContainer
 import com.mob.xtravu2.data.model.PlaylistConfig
 import com.mob.xtravu2.data.model.ScheduleJsonConfig
-import com.mob.xtravu2.data.model.User
 import com.mob.xtravu2.utils.FileDownloadManager
-import io.github.jan.supabase.gotrue.user.UserInfo
 
 data class AppState(
     val screen: Screen = Screen.Splash,
@@ -19,7 +17,6 @@ data class AppState(
     val isContentPlaying: Boolean = false,
     val deviceOtp: String = "",
     val isGeneratingOtp: Boolean = false,
-    val isSubscriptionActive: Boolean = false,
     val qrCodeBitmap: Bitmap? = null,
     // New playlist-related state
     val playlistConfig: PlaylistConfig? = null,
@@ -33,7 +30,9 @@ data class AppState(
     val playlistId: String = "",
     val playlist_update_timestamp: String="",
     val currentUser: String?=null,
-    val isScheduleSubscriptionActive: Boolean = false
+    val isScheduleSubscriptionActive: Boolean = false,
+    val isPlaylistSubscriptionActive: Boolean = false,
+    val isOtpSubscriptionActive: Boolean = false,
 
 )
 

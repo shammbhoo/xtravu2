@@ -262,32 +262,33 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
     }
 
     // Start telemetry data insertion when device is paired and location is available
-    LaunchedEffect(state.isSubscriptionActive, locationJson,state.isAuthenticated) {
-        if (state.isSubscriptionActive && locationJson != null) {
+   /* LaunchedEffect(locationJson,state.isAuthenticated) {
+        if (locationJson != null) {
             Log.d("PlaylistModeScreen", "Starting telemetry with location: $locationJson")
             startTelemetryDataInsertion(viewModel, context, locationJson!!.toGsonObject())
-        } else if (state.isSubscriptionActive && locationJson == null) {
+        } else {
             Log.d("PlaylistModeScreen", "Device paired but location not available yet, waiting...")
         }
-    }
+    }*/
     
     // Start telemetry without location after timeout if device is paired
-    LaunchedEffect(state.isAuthenticated) {
-        if (state.isSubscriptionActive && locationJson == null) {
-            // Wait 10 seconds for location, then start telemetry without it
-            delay(10000)
-            if (locationJson != null) {
-                Log.d("PlaylistModeScreen", "Location timeout reached, starting telemetry without location")
-                try {
-                    shouldStartTelemetryWithoutLocation = true
-                    startTelemetryDataInsertion(viewModel, context, locationJson!!.toGsonObject())
-                }
-                catch (e: Exception){
-                    e.printStackTrace()
-                }
-
+    LaunchedEffect(Unit,state.isAuthenticated) {
+        Log.d("PlaylistModeScreen", "Location timeout reached, starting telemetry without location")
+        try {
+            shouldStartTelemetryWithoutLocation = true
+            if(locationJson==null){
+                startTelemetryDataInsertion(viewModel, context, null)
             }
+            else{
+                startTelemetryDataInsertion(viewModel, context, locationJson!!.toGsonObject())
+            }
+
         }
+        catch (e: Exception){
+            e.printStackTrace()
+        }
+        delay(60000)
+
     }
     
     // Start download process when entering playlist mode if not already completed
@@ -309,12 +310,21 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
             viewModel.startScheduleJsonPlaylistDownload(context, state.playlistScheduleJsonConfig)
         }
     }
-
-
+    // check every time 30 seconds user session
+    LaunchedEffect(key1 = Unit) {
+        try {
+            viewModel.startPeriodicLoginSessionCheck(context)
+        }
+        catch (e: Exception){
+            e.printStackTrace()
+        }
+    }
     val deviceId = viewModel.getDeviceId(context)
     Log.d("PlaylistModeScreen", "Device ID: $deviceId")
+
     // Subscribe to device changes only once when the screen is displayed
     LaunchedEffect(deviceId, state.isAuthenticated) {
+        Log.d("PlaylistModeScreen", "state.isAuthenticated: ${state.isAuthenticated}")
         if (deviceId.isNotEmpty()) {
           viewModel.subscribeToCheckDevicesForPlaylistUpdate(context,deviceId)
            // viewModel.getPlaylistData(context,"24fffcda-8c8e-46fe-8f1d-fe25ec3a2392")
@@ -322,7 +332,7 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
     }
 
     // Re-subscribe when device comes back from sleep mode
-    LaunchedEffect(Unit) {
+    LaunchedEffect(Unit, state.isAuthenticated) {
         // Monitor app lifecycle and re-establish subscriptions when needed
         var consecutiveFailures = 0
         val maxFailures = 3
@@ -338,6 +348,7 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
                     Log.d("PlaylistModeScreen", "Skipping subscription check - deviceId: ${deviceId.isNotEmpty()}, authenticated: ${state.isAuthenticated}")
                 }
             } catch (e: Exception) {
+                e.printStackTrace()
                 consecutiveFailures++
                 Log.e("PlaylistModeScreen", "Error in subscription health check (failure $consecutiveFailures): ${e.message}", e)
                 
@@ -351,13 +362,13 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
         }
     }
 
-    // Handle app lifecycle events
-    LaunchedEffect(Unit) {
+ /*   // Handle app lifecycle events
+    LaunchedEffect(Unit,state.isAuthenticated) {
         // Call onAppResumed when the screen is first displayed
-        if (deviceId.isNotEmpty()) {
+        if (deviceId.isNotEmpty() && state.isAuthenticated) {
             viewModel.onAppResumed(context, deviceId)
         }
-    }
+    }*/
 
     DisposableEffect(Unit) {
         onDispose {
@@ -376,6 +387,8 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
             Log.d("PlaylistModeScreen", "Starting subscription for Schedule Json: $deviceId")
             viewModel.subscribeToCheckScheduleJsonUpdate(context, deviceId)
         } else {
+            println("deviceId deviceIddeviceIddeviceIddeviceId::$deviceId")
+            println("state.isAuthenticated::${state.isAuthenticated}")
             Log.w("PlaylistModeScreen", "Device ID is empty or not authenticated, cannot subscribe to schedule")
         }
     }
@@ -779,5 +792,5 @@ fun DownloadProgressBar(
  * This function runs when a device is successfully paired
  */
 private fun startTelemetryDataInsertion(viewModel: AppViewModel, context: android.content.Context, location: JsonObject?) {
-    viewModel.startTelemetryDataInsertion(context, location!!)
+    viewModel.startTelemetryDataInsertion(context, location)
 }

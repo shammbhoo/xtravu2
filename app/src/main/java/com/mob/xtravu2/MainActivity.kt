@@ -269,6 +269,7 @@ class MainActivity : ComponentActivity() {
         window.decorView.post {
             enableImmersiveMode()
         }
+
     }
     
     override fun onPause() {

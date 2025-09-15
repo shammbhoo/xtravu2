@@ -32,7 +32,7 @@ class SharedPreferencesManager @Inject constructor() {
     private fun getSharedPreferences(context: Context): SharedPreferences {
         return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
     }
-    fun saveStringData(context: Context?,key: String,data: String){
+    fun saveStringData(context: Context?,key: String,data: String?){
         if (context == null) return
         val prefs = getSharedPreferences(context)
         prefs.edit()

@@ -195,7 +195,7 @@ class AppViewModel @Inject constructor(
 
                 // Set subscription as active
                 _uiState.update {
-                    it.copy(isSubscriptionActive = true)
+                    it.copy(isOtpSubscriptionActive = true)
                 }
                 
 
@@ -246,8 +246,11 @@ class AppViewModel @Inject constructor(
                             if (cleanedEmail.isNotEmpty() && cleanedPassword.isNotEmpty() && 
                                 android.util.Patterns.EMAIL_ADDRESS.matcher(cleanedEmail).matches()) {
                                 
-                                                            _uiState.update { it.copy(isSubscriptionActive = false) }
-                            println("🚀 Starting authentication with cleaned credentials...")
+                                _uiState.update { it.copy(
+                                    isOtpSubscriptionActive = false,
+                                    isPlaylistSubscriptionActive = false,
+                                    isScheduleSubscriptionActive = false) }
+                              println("🚀 Starting authentication with cleaned credentials...")
                             
                             // Add a small delay to ensure UI state is updated before authentication
                             kotlinx.coroutines.delay(100)
@@ -258,17 +261,27 @@ class AppViewModel @Inject constructor(
                                 println("❌ Invalid credentials after cleaning")
                                 _uiState.update { it.copy(
                                     error = "Invalid device credentials format",
-                                    isSubscriptionActive = false
+                                    isOtpSubscriptionActive = false,
+                                    isPlaylistSubscriptionActive = false,
+                                    isScheduleSubscriptionActive = false
                                 ) }
                             }
                         } else {
                             println("❌ Error: Device credentials are null or empty")
                             _uiState.update { it.copy(
                                 error = "Device credentials not available",
-                                isSubscriptionActive = false
+                                isAuthenticated = false,
+                                isOtpSubscriptionActive = false,
+                                isPlaylistSubscriptionActive = false,
+                                isScheduleSubscriptionActive = false
                             ) }
                         }
                     } else {
+                        _uiState.update { it.copy(
+                            isAuthenticated = false,
+                            isOtpSubscriptionActive = false,
+                            isPlaylistSubscriptionActive = false,
+                            isScheduleSubscriptionActive = false) }
                         // Device is unpaired, stop telemetry
                         println("Device unpaired, stopping telemetry")
                         stopTelemetryDataInsertion()
@@ -278,11 +291,16 @@ class AppViewModel @Inject constructor(
                 println("Error subscribing to device changes: ${e.message}")
                 e.printStackTrace()
                 // Set subscription as inactive on error
-                _uiState.update { it.copy(isSubscriptionActive = false) }
+                _uiState.update { it.copy(
+                    isOtpSubscriptionActive = false,
+                    isPlaylistSubscriptionActive = false,
+                    isScheduleSubscriptionActive = false) }
                 // Handle subscription error
             }
         }
     }
+
+
 
 
     fun updatePlaylistDownloadingStatus(context: Context, status: String) {
@@ -377,7 +395,7 @@ class AppViewModel @Inject constructor(
                 }
                 
                 // Set subscription as active
-                _uiState.update { it.copy(isSubscriptionActive = true) }
+                _uiState.update { it.copy(isPlaylistSubscriptionActive = true) }
 
                 // Use the subscription method that listens to device changes
                 Log.d("AppViewModel", "About to collect from subscription flow...")
@@ -456,7 +474,8 @@ class AppViewModel @Inject constructor(
                             playlist_update_timestamp = "",
                             downloadCompleted = false,
                             isDownloading = false,
-                            downloadProgress = null
+                            downloadProgress = null,
+                            isAuthenticated = false
                         ) }
                         
                         Log.d("AppViewModel", "COLLECT: Switched to single player mode with no content after device unpaired")
@@ -471,7 +490,7 @@ class AppViewModel @Inject constructor(
                 e.printStackTrace()
 
                 // Set subscription as inactive on error
-                _uiState.update { it.copy(isSubscriptionActive = false) }
+                _uiState.update { it.copy(isPlaylistSubscriptionActive = false) }
 
                 // Log specific error details for debugging
                 when (e) {
@@ -958,24 +977,7 @@ class AppViewModel @Inject constructor(
         }
     }
     
-    // Method to check if subscription is working
-    fun checkSubscriptionStatus(deviceId: String) {
-        viewModelScope.launch {
-            try {
-                println("Checking subscription status for device: $deviceId")
-                Log.d("AppViewModel", "Checking subscription status for device: $deviceId")
-                
-                // Check if we have an active subscription
-                val isActive = _uiState.value.isSubscriptionActive
-                Log.d("AppViewModel", "Subscription active: $isActive")
-                
-                // You can add logic here to verify the subscription is active
-            } catch (e: Exception) {
-                println("Error checking subscription status: ${e.message}")
-                Log.e("AppViewModel", "Error checking subscription status: ${e.message}", e)
-            }
-        }
-    }
+
     
     // Method to test if subscriptions are actually working by testing the connection
     suspend fun testSubscriptionHealth(): Boolean {
@@ -1002,7 +1004,8 @@ class AppViewModel @Inject constructor(
                 val currentState = _uiState.value
                 
                 // Check if subscriptions are actually active
-                val isPlaylistActive = currentState.isSubscriptionActive
+
+                val isPlaylistActive = currentState.isPlaylistSubscriptionActive
                 val isScheduleActive = currentState.isScheduleSubscriptionActive
                 
                 Log.d("AppViewModel", "Current subscription state - Playlist: $isPlaylistActive, Schedule: $isScheduleActive")
@@ -1020,6 +1023,7 @@ class AppViewModel @Inject constructor(
                         authUseCase.forceReconnect()
                         Log.d("AppViewModel", "Repository reconnection successful")
                     } catch (e: Exception) {
+                        e.printStackTrace()
                         Log.w("AppViewModel", "Repository reconnection failed, continuing with subscription restart: ${e.message}")
                     }
 
@@ -1056,7 +1060,7 @@ class AppViewModel @Inject constructor(
                     
                     // Reset subscription states and reconnect
                     _uiState.update { it.copy(
-                        isSubscriptionActive = false,
+                        isPlaylistSubscriptionActive = false,
                         isScheduleSubscriptionActive = false
                     ) }
                     
@@ -1076,7 +1080,7 @@ class AppViewModel @Inject constructor(
                 Log.d("AppViewModel", "App resumed, checking subscription status...")
                 
                 // Small delay to ensure app is fully resumed
-                delay(2000)
+                delay(3000)
                 
                 // Force reconnection check
                 checkAndReconnectSubscriptions(context, deviceId)
@@ -1173,15 +1177,25 @@ class AppViewModel @Inject constructor(
                         screen = Screen.Player,
                         isAuthenticated = true
                     ) }
-                } else {
+                }
+                else
+                {
                     // No token found, go to OnBoarding screen
                     println("No access token found, navigating to OnBoarding screen")
-                    _uiState.update { it.copy(screen = Screen.OnBoarding) }
+                    sharedPreferencesManager?.saveStringData(context, ACCESS_TOKEN, null)
+                    _uiState.update {
+                        it.copy(screen = Screen.OnBoarding,
+                            isAuthenticated = false)
+                    }
                 }
             } catch (e: Exception) {
                 println("Error checking existing auth: ${e.message}")
                 // Fallback to OnBoarding screen
-                _uiState.update { it.copy(screen = Screen.OnBoarding) }
+                sharedPreferencesManager?.saveStringData(context, ACCESS_TOKEN, null)
+                _uiState.update {
+                    it.copy(screen = Screen.OnBoarding,
+                        isAuthenticated = false)
+                }
             }
         }
     }
@@ -1230,14 +1244,18 @@ class AppViewModel @Inject constructor(
                         println("❌ Token is null, authentication failed")
                         _uiState.update { it.copy(
                             isLoading = false,
+                            isAuthenticated = true,
                             error = "Authentication failed: No token received"
                         ) }
                     }
-                } else {
+                }
+                else {
                     val error = result.exceptionOrNull()
                     println("❌ Authentication error: $error")
                     _uiState.update { it.copy(
                         isLoading = false,
+                        isAuthenticated = false,
+                        screen = Screen.OnBoarding,//If failed then got onboard screen
                         error = "Authentication failed: ${error?.message ?: "Unknown error"}"
                     ) }
                 }
@@ -1248,6 +1266,8 @@ class AppViewModel @Inject constructor(
                 e.printStackTrace()
                 _uiState.update { it.copy(
                     isLoading = false,
+                    isAuthenticated = false,
+                    screen = Screen.OnBoarding,//If failed then got onboard screen
                     error = "Sign in failed: ${e.message}"
                 ) }
             }
@@ -1307,16 +1327,31 @@ class AppViewModel @Inject constructor(
                             println("🎉 User authenticated successfully, navigating to Player screen")
                             return@launch // Success, exit retry loop
                         } else {
+                            _uiState.update { it.copy(
+                                isLoading = false,
+                                isAuthenticated = false,
+                                screen = Screen.Player
+                            ) }
                             println("❌ Token is null, authentication failed")
                             lastError = Exception("Authentication failed: No token received")
                         }
                     } else {
                         val error = result.exceptionOrNull()
+                        _uiState.update { it.copy(
+                            isLoading = false,
+                            isAuthenticated = false,
+                            screen = Screen.Player
+                        ) }
                         println("❌ Authentication error: $error")
                         lastError = (error ?: Exception("Unknown authentication error")) as Exception?
                     }
 
                 } catch (e: Exception) {
+                    _uiState.update { it.copy(
+                        isLoading = false,
+                        isAuthenticated = false,
+                        screen = Screen.Player
+                    ) }
                     println("💥 Sign in error: ${e.message}")
                     println("🔍 Error type: ${e.javaClass.simpleName}")
                     e.printStackTrace()
@@ -1335,6 +1370,7 @@ class AppViewModel @Inject constructor(
             println("❌ All authentication attempts failed")
             _uiState.update { it.copy(
                 isLoading = false,
+                isAuthenticated = false,
                 error = "Authentication failed after $maxRetries attempts: ${lastError?.message ?: "Unknown error"}"
             ) }
         }
@@ -1609,6 +1645,26 @@ class AppViewModel @Inject constructor(
             }
         }
     }
+
+    fun startPeriodicLoginSessionCheck(context: Context) {
+        viewModelScope.launch {
+            while (isActive) {
+                if (!authUseCase.ensureValidSession()){
+                    val email = sharedPreferencesManager?.getStringData(context, EMAIL)
+                    val password = sharedPreferencesManager?.getStringData(context, PASSWORD)
+                    if (!email.isNullOrBlank() && !password.isNullOrBlank()) {
+                        getRefreshAccessToke(context, email, password)
+                    }
+                    else {
+                        Log.e("AppViewModel", "No stored credentials found for refresh")
+                        _uiState.update { it.copy(error = "No stored credentials found. Please sign in again.") }
+                    }
+                }
+                delay(30000) // check every 30 seconds
+            }
+        }
+    }
+
     fun loadLocalStorageDataFromScheduleOrPlaylist(context: Context){
          viewModelScope.launch {
              try {
@@ -2200,7 +2256,7 @@ class AppViewModel @Inject constructor(
      * This method collects device storage, memory, and timestamp data
      * and sends it to Supabase via the AuthUseCase
      */
-    fun startTelemetryDataInsertion(context: Context, location: JsonObject) {
+    fun startTelemetryDataInsertion(context: Context, location: JsonObject?) {
         // Prevent duplicate telemetry starts
         if (isTelemetryRunning) {
             println("Telemetry is already running, skipping duplicate start")
@@ -2592,32 +2648,5 @@ class AppViewModel @Inject constructor(
         return needsUpdate
     }
     
-    /**
-     * Test method to verify subscription is working
-     * This can be called to check if the subscription is receiving data
-     */
-    fun testSubscriptionConnection(deviceId: String) {
-        viewModelScope.launch {
-            try {
-                Log.d("AppViewModel", "🧪 Testing subscription connection for device: $deviceId")
-                
-                // Test the connection health
-                val isHealthy = testSubscriptionHealth()
-                Log.d("AppViewModel", "🧪 Connection health: $isHealthy")
-                
-                // Check if subscription is active
-                val isActive = _uiState.value.isSubscriptionActive
-                Log.d("AppViewModel", "🧪 Subscription active: $isActive")
-                
-                if (!isHealthy || !isActive) {
-                    Log.w("AppViewModel", "🧪 Subscription test failed - Health: $isHealthy, Active: $isActive")
-                } else {
-                    Log.d("AppViewModel", "🧪 Subscription test passed")
-                }
-                
-            } catch (e: Exception) {
-                Log.e("AppViewModel", "🧪 Subscription test error: ${e.message}", e)
-            }
-        }
-    }
+
 }
