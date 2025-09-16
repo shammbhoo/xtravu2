@@ -28,6 +28,10 @@ import com.mob.xtravu2.ui.viewmodel.AppViewModel
 import com.mob.xtravu2.utils.WakeLockManager
 import android.util.Log
 import android.view.KeyEvent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import com.mob.xtravu2.utils.NetworkMonitor
+import kotlinx.coroutines.delay
 
 
 @AndroidEntryPoint
@@ -35,6 +39,7 @@ class MainActivity : ComponentActivity() {
     
     // Store reference to the ViewModel for remote navigation
     private lateinit var appViewModel: AppViewModel
+
     
     // Overlay permission request launcher
     private val overlayPermissionLauncher = registerForActivityResult(
@@ -67,6 +72,31 @@ class MainActivity : ComponentActivity() {
             val viewModel: AppViewModel = hiltViewModel()
             appViewModel = viewModel // Store reference for remote navigation
             val uiState = viewModel.uiState.collectAsState()
+            LaunchedEffect(key1= Unit) {
+                // Initialize network monitoring first
+                viewModel.initializeNetworkMonitor(this@MainActivity)
+                // Start login process after a short delay to ensure network monitor is ready
+                delay(500)
+                Log.d("MainActivity", "Internet connection available, retrying login222")
+                viewModel.startToLoginAgain(this@MainActivity)
+            }
+            
+            // Monitor internet connectivity changes and retry login when connection is restored
+            LaunchedEffect(Unit) {
+                while (true) {
+                    // Check if internet is connected and we're on splash screen (waiting for login)
+                    if (viewModel.isInternetConnected() && uiState.value.screen == Screen.Splash) {
+                        Log.d("MainActivity", "Internet connection available, retrying login")
+                        viewModel.startToLoginAgain(this@MainActivity)
+                    }
+                    // Check every 3 seconds
+                    delay(3000)
+                }
+            }
+
+
+
+
 
             // Enable immersive mode when entering player screen
             LaunchedEffect(uiState.value.screen) {
@@ -282,6 +312,10 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
         // Release wake lock when activity is destroyed
         WakeLockManager.cleanup()
+        // Stop network monitoring
+        if (::appViewModel.isInitialized) {
+            appViewModel.stopNetworkMonitoring()
+        }
     }
     
     /**

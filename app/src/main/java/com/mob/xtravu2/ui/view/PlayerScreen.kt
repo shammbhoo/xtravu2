@@ -25,6 +25,7 @@ package com.mob.xtravu2.ui.view
 import android.Manifest
 import android.util.Log
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -45,6 +46,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Settings
@@ -79,6 +81,7 @@ import com.mob.xtravu2.utils.DeviceInfoUtils.toGsonObject
 import com.mob.xtravu2.utils.FileDownloadManager
 import com.mob.xtravu2.utils.ImmersiveModeUtils
 import com.mob.xtravu2.utils.LocationHelper
+import com.mob.xtravu2.utils.NetworkMonitor
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -107,13 +110,19 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
     val locationHelper = remember { LocationHelper(activity) }
     val scope = rememberCoroutineScope()
     var showProgressbarSetting by remember { mutableStateOf(false) }
-    
+
+
     // State to control download progress bar visibility - removed duplicate state
     
     // State to control settings button visibility
     var showSettingsButton by remember { mutableStateOf(false) }
     var settingsButtonTimeoutJob by remember { mutableStateOf<Job?>(null) }
     var shouldAutoClickSettings by remember { mutableStateOf(false) }
+
+
+
+
+
     
     // Function to show settings button temporarily
     fun showSettingsButtonTemporarily() {
@@ -132,6 +141,10 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
     val remoteNavigationTriggered = viewModel.remoteNavigationTriggered.collectAsState().value
     val remoteNavigationKeyType = viewModel.remoteNavigationKeyType.collectAsState().value
     
+    // Listen to connectivity state changes
+    val isConnected = state.isConnected
+
+
     // Handle remote navigation events from AppViewModel
     LaunchedEffect(remoteNavigationTriggered, remoteNavigationKeyType) {
         Log.d("PlaylistModeScreen", "LaunchedEffect triggered - remoteNavigationTriggered: $remoteNavigationTriggered, keyType: $remoteNavigationKeyType")
@@ -150,6 +163,17 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
             showSettingsButtonTemporarily()
         }
     }
+    
+    // Monitor connectivity changes for UI updates
+    LaunchedEffect(isConnected) {
+        Log.d("PlaylistModeScreen", "Connectivity state changed: $isConnected")
+        if (isConnected) {
+            Log.d("PlaylistModeScreen", "Internet connectivity restored")
+        } else {
+            Log.d("PlaylistModeScreen", "Internet connectivity lost")
+        }
+    }
+
     
     // Auto-click settings button when it becomes visible and auto-click flag is set
     LaunchedEffect(showSettingsButton, shouldAutoClickSettings) {
@@ -313,6 +337,7 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
     // check every time 30 seconds user session
     LaunchedEffect(key1 = Unit) {
         try {
+            Log.d("PlaylistModeScreen", "Starting login check...")
             viewModel.startPeriodicLoginSessionCheck(context)
         }
         catch (e: Exception){
@@ -323,9 +348,9 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
     Log.d("PlaylistModeScreen", "Device ID: $deviceId")
 
     // Subscribe to device changes only once when the screen is displayed
-    LaunchedEffect(deviceId, state.isAuthenticated) {
-        Log.d("PlaylistModeScreen", "state.isAuthenticated: ${state.isAuthenticated}")
-        if (deviceId.isNotEmpty()) {
+    LaunchedEffect(deviceId, state.isAuthenticated, isConnected) {
+        Log.d("PlaylistModeScreen", "state.isAuthenticated: ${state.isAuthenticated}, isConnected: $isConnected")
+        if (deviceId.isNotEmpty() && isConnected) {
           viewModel.subscribeToCheckDevicesForPlaylistUpdate(context,deviceId)
            // viewModel.getPlaylistData(context,"24fffcda-8c8e-46fe-8f1d-fe25ec3a2392")
         }
@@ -362,13 +387,6 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
         }
     }
 
- /*   // Handle app lifecycle events
-    LaunchedEffect(Unit,state.isAuthenticated) {
-        // Call onAppResumed when the screen is first displayed
-        if (deviceId.isNotEmpty() && state.isAuthenticated) {
-            viewModel.onAppResumed(context, deviceId)
-        }
-    }*/
 
     DisposableEffect(Unit) {
         onDispose {
@@ -376,20 +394,21 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
         }
     }
     
-    LaunchedEffect(deviceId,state.isAuthenticated) {
-        if (deviceId.isNotEmpty()) {
+    LaunchedEffect(deviceId, state.isAuthenticated, isConnected) {
+        if (deviceId.isNotEmpty() && isConnected) {
             viewModel.getScheduleJsonPlaylist(context,deviceId)
         }
     }
 
-    LaunchedEffect(deviceId, state.isAuthenticated) {
-        if (deviceId.isNotEmpty() && state.isAuthenticated) {
+    LaunchedEffect(deviceId, state.isAuthenticated, isConnected) {
+        if (deviceId.isNotEmpty() && state.isAuthenticated && isConnected) {
             Log.d("PlaylistModeScreen", "Starting subscription for Schedule Json: $deviceId")
             viewModel.subscribeToCheckScheduleJsonUpdate(context, deviceId)
         } else {
             println("deviceId deviceIddeviceIddeviceIddeviceId::$deviceId")
             println("state.isAuthenticated::${state.isAuthenticated}")
-            Log.w("PlaylistModeScreen", "Device ID is empty or not authenticated, cannot subscribe to schedule")
+            println("isConnected::${isConnected}")
+            Log.w("PlaylistModeScreen", "Device ID is empty, not authenticated, or no connectivity - cannot subscribe to schedule")
         }
     }
     
@@ -429,6 +448,76 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
             .fillMaxSize()
             .background(Color.Black)
     ) {
+        
+        // Connectivity status indicator (for debugging)
+    /*    Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(top = 16.dp, start = 16.dp)
+                .zIndex(1000f)
+        ) {
+            Column {
+                Text(
+                    text = if (isConnected) "🟢 Connected" else "🔴 Disconnected",
+                    color = if (isConnected) Color.Green else Color.Red,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier
+                        .background(
+                            Color.Black.copy(alpha = 0.7f),
+                            shape = RoundedCornerShape(4.dp)
+                        )
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+                
+                // Test button for status check
+            *//*    Column(
+               verticalArrangement = Arrangement.spacedBy(4.dp)
+                )
+                {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Button(
+                            onClick = { 
+                                Log.d("PlaylistModeScreen", "Status check button clicked")
+                                viewModel.checkSubscriptionStatus(deviceId)
+                            },
+                            modifier = Modifier
+                                .padding(top = 4.dp)
+                                .size(height = 32.dp, width = 60.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.Green.copy(alpha = 0.8f),
+                                contentColor = Color.White
+                            )
+                        ) {
+                            Text(
+                                text = "Status",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                    
+                    Button(
+                        onClick = { 
+                            Log.d("PlaylistModeScreen", "Force restart subscriptions button clicked")
+                            viewModel.forceRestartSubscriptions(context)
+                        },
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .size(height = 32.dp, width = 120.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color.Red.copy(alpha = 0.8f),
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Text(
+                            text = "Restart Subs",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }*//*
+            }
+        }*/
         
         // Settings button at top-right corner
         if (showSettingsButton) {

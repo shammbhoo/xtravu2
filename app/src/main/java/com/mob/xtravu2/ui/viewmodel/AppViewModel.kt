@@ -2,12 +2,16 @@ package com.mob.xtravu2.ui.viewmodel
 
 import android.app.Activity
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
 import android.provider.Settings
 import android.util.Log
+import androidx.core.content.ContextCompat.getSystemService
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.gson.Gson
 import com.mob.xtravu2.XtravuApplication
+import com.mob.xtravu2.XtravuApplication.Companion.context
 import com.mob.xtravu2.data.model.DeviceTelemetry
 import com.mob.xtravu2.data.model.Devices
 import com.mob.xtravu2.data.model.PlayerContainer
@@ -24,6 +28,7 @@ import com.mob.xtravu2.ui.model.Constants.PASSWORD
 import com.mob.xtravu2.ui.model.DownloadingStatus
 import com.mob.xtravu2.ui.model.Screen
 import com.mob.xtravu2.utils.DeviceInfoUtils
+import com.mob.xtravu2.utils.NetworkMonitor
 import com.mob.xtravu2.utils.FileDownloadManager
 import com.mob.xtravu2.utils.SharedPreferencesManager
 import com.mob.xtravu2.utils.getScheduleJsonConfig
@@ -34,6 +39,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -50,6 +56,13 @@ class AppViewModel @Inject constructor(
     private val fileDownloadManager: FileDownloadManager? = null,
     private val qrCodeGenerator: com.mob.xtravu2.utils.QRCodeGenerator
 ) : ViewModel() {
+    // Network monitoring
+    private var networkMonitor: NetworkMonitor? = null
+    
+    // Subscription state tracking
+    private var isSubscribing = false
+    private var lastDeviceId: String? = null
+    
     private val _deviceState = MutableStateFlow<Devices?>(null)
     val deviceState: StateFlow<Devices?> = _deviceState
 
@@ -70,14 +83,190 @@ class AppViewModel @Inject constructor(
     // Track previous screen for smart back navigation
     private var _previousScreen = MutableStateFlow<Screen?>(null)
     val previousScreen: StateFlow<Screen?> = _previousScreen
+    
+    /**
+     * Initialize NetworkMonitor for internet connectivity tracking
+     */
+    fun initializeNetworkMonitor(context: Context) {
+        networkMonitor = NetworkMonitor(context)
+        networkMonitor?.setOnConnectivityChangedListener { isConnected ->
+            Log.d("AppViewModel", "Connectivity changed: $isConnected")
+            _uiState.update { it.copy(isConnected = isConnected) }
+            
+            // If connectivity is restored, retry network operations
+            if (isConnected) {
+                Log.d("AppViewModel", "Connectivity restored, retrying network operations")
+                retryNetworkOperations(context)
+            }
+        }
+        networkMonitor?.startMonitoring()
+        Log.d("AppViewModel", "NetworkMonitor initialized and started. Initial connectivity: ${isInternetConnected()}")
+        
+        // Update initial connectivity state
+        _uiState.update { it.copy(isConnected = isInternetConnected()) }
+    }
+    
+    /**
+     * Check if internet is connected
+     */
+    fun isInternetConnected(): Boolean {
+        val connected = networkMonitor?.isConnected ?: false
+        Log.d("AppViewModel", "isInternetConnected: $connected")
+        return connected
+    }
+    
+    /**
+     * Stop network monitoring
+     */
+    fun stopNetworkMonitoring() {
+        networkMonitor?.stopMonitoring()
+        networkMonitor = null
+        Log.d("AppViewModel", "NetworkMonitor stopped")
+    }
+    
+    /**
+     * Force check connectivity status (useful for debugging)
+     */
+    fun forceCheckConnectivity(): Boolean {
+        val connected = isInternetConnected()
+        Log.d("AppViewModel", "Force check connectivity: $connected")
+        return connected
+    }
+    
+    /**
+     * Manually trigger network operations retry (useful for testing)
+     */
+    fun manualRetryNetworkOperations(context: Context) {
+        Log.d("AppViewModel", "🔧 Manual retry triggered")
+        retryNetworkOperations(context)
+    }
+    
+    /**
+     * Check subscription status and health
+     */
+    fun checkSubscriptionStatus(deviceId: String) {
+        Log.d("AppViewModel", "📊 Subscription Status Check:")
+        Log.d("AppViewModel", "  - isSubscribing: $isSubscribing")
+        Log.d("AppViewModel", "  - lastDeviceId: $lastDeviceId")
+        Log.d("AppViewModel", "  - current deviceId: $deviceId")
+        Log.d("AppViewModel", "  - isPlaylistSubscriptionActive: ${_uiState.value.isPlaylistSubscriptionActive}")
+        Log.d("AppViewModel", "  - isScheduleSubscriptionActive: ${_uiState.value.isScheduleSubscriptionActive}")
+        Log.d("AppViewModel", "  - isConnected: ${isInternetConnected()}")
+       // Log.d("AppViewModel", "  - ensureValidSession: ${authUseCase.ensureValidSession()}")
+    }
+    
+    /**
+     * Force restart subscriptions (for testing)
+     */
+    fun forceRestartSubscriptions(context: Context) {
+        viewModelScope.launch {
+            try {
+                Log.d("AppViewModel", "🔧 Force restarting subscriptions...")
+                
+                val deviceId = getDeviceId(context)
+                if (deviceId.isEmpty()) {
+                    Log.w("AppViewModel", "⚠️ Device ID is empty, cannot restart subscriptions")
+                    return@launch
+                }
+                
+                // Stop existing subscriptions
+                Log.d("AppViewModel", "🔧 Stopping existing subscriptions...")
+                stopDeviceSubscription()
+                stopDeviceSubscriptionSchedule()
+                
+                // Wait for cleanup
+                delay(1000)
+                
+                // Reset subscription state
+                isSubscribing = false
+                lastDeviceId = null
+                
+                // Start subscriptions
+                Log.d("AppViewModel", "🔧 Starting fresh subscriptions...")
+                subscribeToCheckDevicesForPlaylistUpdate(context, deviceId)
+                subscribeToCheckScheduleJsonUpdate(context, deviceId)
+                
+                Log.d("AppViewModel", "✅ Force restart completed")
+            } catch (e: Exception) {
+                Log.e("AppViewModel", "❌ Error force restarting subscriptions: ${e.message}", e)
+            }
+        }
+    }
+    
+    /**
+     * Retry all network operations when connectivity is restored
+     */
+    fun retryNetworkOperations(context: Context) {
+        viewModelScope.launch {
+            try {
+                Log.d("AppViewModel", "🔄 Retrying network operations after connectivity restored")
+                
+                // Small delay to ensure connectivity is stable
+                delay(1000)
+                
+                // Retry login first and wait for completion
+                Log.d("AppViewModel", "🔄 Retrying login...")
+                startToLoginAgain(context)
+                
+                // Wait for login to complete
+                delay(2000)
+                
+                // Check if login was successful
+                if (!authUseCase.ensureValidSession()) {
+                    Log.w("AppViewModel", "⚠️ Login failed, skipping subscription retry")
+                    return@launch
+                }
+                
+                // Get device ID for other operations
+                val deviceId = getDeviceId(context)
+                Log.d("AppViewModel", "🔄 Device ID for retry: $deviceId")
+                
+                if (deviceId.isNotEmpty()) {
+                    // Stop existing subscriptions first to avoid duplicates
+                    Log.d("AppViewModel", "🔄 Stopping existing subscriptions...")
+                    stopDeviceSubscription()
+                    stopDeviceSubscriptionSchedule()
+                    
+                    // Small delay to ensure subscriptions are stopped
+                    delay(1000)
+                    
+                    // Retry playlist operations first
+                    Log.d("AppViewModel", "🔄 Retrying playlist operations...")
+                    getPlaylistData(context, deviceId)
+                    getScheduleJsonPlaylist(context, deviceId)
+                    
+                    // Small delay before starting subscriptions
+                    delay(500)
+                    
+                    // Retry device subscription
+                    Log.d("AppViewModel", "🔄 Retrying device subscription...")
+                    subscribeToCheckDevicesForPlaylistUpdate(context, deviceId)
+                    
+                    // Retry schedule subscription
+                    Log.d("AppViewModel", "🔄 Retrying schedule subscription...")
+                    subscribeToCheckScheduleJsonUpdate(context, deviceId)
+                    
+                    // Start periodic login check
+                    Log.d("AppViewModel", "🔄 Starting periodic login check...")
+                    startPeriodicLoginSessionCheck(context)
+                } else {
+                    Log.w("AppViewModel", "⚠️ Device ID is empty, skipping device-specific operations")
+                }
+                
+                Log.d("AppViewModel", "✅ Network operations retry completed")
+            } catch (e: Exception) {
+                Log.e("AppViewModel", "❌ Error retrying network operations: ${e.message}", e)
+            }
+        }
+    }
+
+
 
     init {
         checkAuthState()
         showSplashThenNavigate()
-        // Note: loadPlaylist() removed - it needs context which isn't available in init
-        // Will be called from checkExistingAuthAndNavigate when context is available
-    }
 
+    }
 
     fun getDeviceId(context: Context): String {
         val deviceId=Settings.Secure.getString(
@@ -193,6 +382,12 @@ class AppViewModel @Inject constructor(
             try {
                 println("Starting subscription to device changes for: $deviceId")
 
+                if (!isInternetConnected()) {
+                    Log.w("AppViewModel", "No internet connection available, skipping login attempt")
+                    _uiState.update { it.copy(error = "No internet connection. Please check your network and try again.") }
+                    return@launch
+                }
+
                 // Set subscription as active
                 _uiState.update {
                     it.copy(isOtpSubscriptionActive = true)
@@ -288,14 +483,33 @@ class AppViewModel @Inject constructor(
                     }
                 }
             } catch (e: Exception) {
-                println("Error subscribing to device changes: ${e.message}")
+
+                // Check if this is a cancellation exception (expected when restarting subscriptions)
+                if (e is kotlinx.coroutines.CancellationException) {
+                    Log.d("AppViewModel", "Subscription cancelled (expected during restart): ${e.message}")
+                    return@launch // Don't treat cancellation as an error
+                }
+
+                println("Error subscribing to otp changes: ${e.message}")
+                Log.e("AppViewModel", "Error subscribing to otp changes: ${e.message}", e)
                 e.printStackTrace()
+
                 // Set subscription as inactive on error
-                _uiState.update { it.copy(
-                    isOtpSubscriptionActive = false,
-                    isPlaylistSubscriptionActive = false,
-                    isScheduleSubscriptionActive = false) }
-                // Handle subscription error
+                _uiState.update { it.copy(isOtpSubscriptionActive = false) }
+
+                // Log specific error details for debugging
+                when (e) {
+                    is java.net.SocketTimeoutException -> Log.e("AppViewModel", "Network timeout error")
+                    is java.net.UnknownHostException -> Log.e("AppViewModel", "Network connection error")
+                    is io.github.jan.supabase.exceptions.RestException -> Log.e("AppViewModel", "Supabase REST API error: ${e.message}")
+                    else -> Log.e("AppViewModel", "Unknown error type: ${e.javaClass.simpleName}")
+                }
+
+                // Attempt to reconnect after a delay
+                delay(5000) // Wait 5 seconds before retrying
+                Log.d("AppViewModel", "Attempting to reconnect to subscription...")
+                subscribeToDeviceChanges(context, deviceId)
+
             }
         }
     }
@@ -310,7 +524,11 @@ class AppViewModel @Inject constructor(
             {
                 val deviceId=sharedPreferencesManager!!.getDeviceId(context)
                 println("updatePlaylistDownloadingStatus deviceId: $deviceId")
-
+                if (!isInternetConnected()) {
+                    Log.w("AppViewModel", "No internet connection available, skipping login attempt")
+                    _uiState.update { it.copy(error = "No internet connection. Please check your network and try again.") }
+                    return@launch
+                }
                 // Ensure valid session before subscribing
                 if (!authUseCase.ensureValidSession()) {
                     val email = sharedPreferencesManager?.getStringData(context, EMAIL)
@@ -324,10 +542,10 @@ class AppViewModel @Inject constructor(
                     }
                 }
 
-              val result=  authUseCase.updatePlaylistDownloadingStatus(status, deviceId!!)
-                result.fold(onSuccess = {onSuccess->
+              val result = authUseCase.updatePlaylistDownloadingStatus(status, deviceId!!)
+              result.fold(onSuccess = { onSuccess ->
                     Log.d("AppViewmodel","updatePlaylistDownloadStatus updated ::$status")
-                }, onFailure = {onFailure->
+                }, onFailure = { onFailure ->
                     onFailure.printStackTrace()
                     Log.d("AppViewModel","updatePlaylistDownloadStatus::${onFailure.message}")
                 })
@@ -344,7 +562,11 @@ class AppViewModel @Inject constructor(
             try {
             val deviceId=sharedPreferencesManager!!.getDeviceId(context)
             println("updateScheduleDownloadingStatus deviceId: $deviceId")
-
+                if (!isInternetConnected()) {
+                    Log.w("AppViewModel", "No internet connection available, skipping login attempt")
+                    _uiState.update { it.copy(error = "No internet connection. Please check your network and try again.") }
+                    return@launch
+                }
             // Ensure valid session before subscribing
             if (!authUseCase.ensureValidSession()) {
                 val email = sharedPreferencesManager?.getStringData(context, EMAIL)
@@ -375,21 +597,46 @@ class AppViewModel @Inject constructor(
 
 
     fun subscribeToCheckDevicesForPlaylistUpdate(context: Context, deviceId: String) {
+        // Prevent duplicate subscriptions
+        if (isSubscribing && lastDeviceId == deviceId) {
+            Log.d("AppViewModel", "Subscription already active for device: $deviceId, skipping")
+            return
+        }
+        
         // Cancel any existing subscription first
         viewModelScope.launch {
             try {
+                isSubscribing = true
+                lastDeviceId = deviceId
+                
                 println("Starting subscription to playlist changes for: $deviceId")
                 Log.d("AppViewModel", "Starting subscription to playlist changes for: $deviceId")
-                
+                if (!isInternetConnected()) {
+                    Log.w("AppViewModel", "No internet connection available, skipping subscription")
+                    _uiState.update { it.copy(error = "No internet connection. Please check your network and try again.") }
+                    isSubscribing = false
+                    return@launch
+                }
                 // Ensure valid session before subscribing
                 if (!authUseCase.ensureValidSession()){
+                    Log.w("AppViewModel", "Session invalid, attempting to refresh...")
                     val email = sharedPreferencesManager?.getStringData(context, EMAIL)
                     val password = sharedPreferencesManager?.getStringData(context, PASSWORD)
                     if (!email.isNullOrBlank() && !password.isNullOrBlank()) {
                         getRefreshAccessToke(context, email, password)
+                        // Wait for token refresh
+                        delay(1000)
+                        // Check again after refresh
+                        if (!authUseCase.ensureValidSession()) {
+                            Log.e("AppViewModel", "Session refresh failed, cannot subscribe")
+                            _uiState.update { it.copy(error = "Session refresh failed. Please sign in again.") }
+                            isSubscribing = false
+                            return@launch
+                        }
                     } else {
                         Log.e("AppViewModel", "No stored credentials found for refresh")
                         _uiState.update { it.copy(error = "No stored credentials found. Please sign in again.") }
+                        isSubscribing = false
                         return@launch
                     }
                 }
@@ -475,7 +722,8 @@ class AppViewModel @Inject constructor(
                             downloadCompleted = false,
                             isDownloading = false,
                             downloadProgress = null,
-                            isAuthenticated = false
+                            isAuthenticated = false,
+                            screen = Screen.OnBoarding,//If failed then got onboard screen
                         ) }
                         
                         Log.d("AppViewModel", "COLLECT: Switched to single player mode with no content after device unpaired")
@@ -485,12 +733,19 @@ class AppViewModel @Inject constructor(
                 Log.d("AppViewModel", "COLLECT: Flow collection completed (this shouldn't happen unless flow ends)")
 
             } catch (e: Exception) {
+                // Check if this is a cancellation exception (expected when restarting subscriptions)
+                if (e is kotlinx.coroutines.CancellationException) {
+                    Log.d("AppViewModel", "Subscription cancelled (expected during restart): ${e.message}")
+                    return@launch // Don't treat cancellation as an error
+                }
+                
                 println("Error subscribing to playlist changes: ${e.message}")
                 Log.e("AppViewModel", "Error subscribing to playlist changes: ${e.message}", e)
                 e.printStackTrace()
 
                 // Set subscription as inactive on error
                 _uiState.update { it.copy(isPlaylistSubscriptionActive = false) }
+                isSubscribing = false
 
                 // Log specific error details for debugging
                 when (e) {
@@ -512,6 +767,11 @@ class AppViewModel @Inject constructor(
         viewModelScope.launch {
             viewModelScope.launch {
                 try {
+                    if (!isInternetConnected()) {
+                        Log.w("AppViewModel", "No internet connection available, skipping login attempt")
+                        _uiState.update { it.copy(error = "No internet connection. Please check your network and try again.") }
+                        return@launch
+                    }
                     Log.d("AppViewModel", "Getting getScheduleJsonPlaylist ensureValidSession: ${authUseCase.ensureValidSession()}")
                     if (!authUseCase.ensureValidSession())
                     {
@@ -612,19 +872,32 @@ class AppViewModel @Inject constructor(
         scheduleSubscriptionJob?.cancel()
         scheduleSubscriptionJob = viewModelScope.launch {
             try {
-
                 println("Starting Schedule subscription to playlist changes for: $deviceId")
                 Log.d("AppViewModel", "Starting Schedule subscription to playlist changes for: $deviceId")
+                if (!isInternetConnected()) {
+                    Log.w("AppViewModel", "No internet connection available, skipping schedule subscription")
+                    _uiState.update { it.copy(error = "No internet connection. Please check your network and try again.") }
+                    return@launch
+                }
                 Log.d("AppViewModel", "Getting subscribeToCheckScheduleJsonUpdate ensureValidSession: ${authUseCase.ensureValidSession()}")
 
                 // Ensure valid session before subscribing
                 if (!authUseCase.ensureValidSession()){
+                    Log.w("AppViewModel", "Session invalid for schedule subscription, attempting to refresh...")
                     val email = sharedPreferencesManager?.getStringData(context, EMAIL)
                     val password = sharedPreferencesManager?.getStringData(context, PASSWORD)
                     if (!email.isNullOrBlank() && !password.isNullOrBlank()) {
                         getRefreshAccessToke(context, email, password)
+                        // Wait for token refresh
+                        delay(1000)
+                        // Check again after refresh
+                        if (!authUseCase.ensureValidSession()) {
+                            Log.e("AppViewModel", "Session refresh failed for schedule subscription")
+                            _uiState.update { it.copy(error = "Session refresh failed. Please sign in again.") }
+                            return@launch
+                        }
                     } else {
-                        Log.e("AppViewModel", "No stored credentials found for refresh")
+                        Log.e("AppViewModel", "No stored credentials found for schedule subscription refresh")
                         _uiState.update { it.copy(error = "No stored credentials found. Please sign in again.") }
                         return@launch
                     }
@@ -773,6 +1046,12 @@ class AppViewModel @Inject constructor(
                     }
 
             } catch (e: Exception) {
+                // Check if this is a cancellation exception (expected when restarting subscriptions)
+                if (e is kotlinx.coroutines.CancellationException) {
+                    Log.d("AppViewModel", "Schedule subscription cancelled (expected during restart): ${e.message}")
+                    return@launch // Don't treat cancellation as an error
+                }
+                
                 println("Error subscribing to playlist changes: ${e.message}")
                 Log.e("AppViewModel", "Error Schedule changes: ${e.message}", e)
                 e.printStackTrace()
@@ -800,6 +1079,8 @@ class AppViewModel @Inject constructor(
         viewModelScope.launch{
             authUseCase.stopDeviceSubscription()
         }
+        isSubscribing = false
+        lastDeviceId = null
     }
 
     fun stopDeviceSubscriptionSchedule(){
@@ -1125,7 +1406,8 @@ class AppViewModel @Inject constructor(
                 
                 val userInfo = authUseCase.getUserInfo()
                 println("👤 User info retrieved: ${userInfo?.email ?: "None"}")
-                
+
+                println("👤 User info retrieved: ${Gson().toJson(userInfo)}")
                 if (userInfo != null) {
                     _uiState.update { it.copy(
                         currentUser = Gson().toJson(userInfo)
@@ -1152,7 +1434,7 @@ class AppViewModel @Inject constructor(
             // After splash delay, always go to OnBoarding first
             // The actual auth check will happen when context is available
             println("Splash screen completed, navigating to OnBoarding")
-             checkExistingAuthAndNavigate(XtravuApplication.context)
+            checkExistingAuthAndNavigate(XtravuApplication.context)
         }
     }
     
@@ -1214,9 +1496,9 @@ class AppViewModel @Inject constructor(
                 println("🔄 Starting refresh access token process...")
                 println("📧 Email: '$email' (length: ${email.length})")
                 println("🔑 Password: '$password' (length: ${password.length})")
-                
+
                 _uiState.update { it.copy(isLoading = true, error = null) }
-                
+
                 // Use the existing AuthUseCase for sign in
                 val result = authUseCase.signIn(email, password)
 
@@ -1252,12 +1534,21 @@ class AppViewModel @Inject constructor(
                 else {
                     val error = result.exceptionOrNull()
                     println("❌ Authentication error: $error")
-                    _uiState.update { it.copy(
-                        isLoading = false,
-                        isAuthenticated = false,
-                        screen = Screen.OnBoarding,//If failed then got onboard screen
-                        error = "Authentication failed: ${error?.message ?: "Unknown error"}"
-                    ) }
+                    if (error.toString().contains("No address associated with hostname")){
+                        println("No internet access")
+                    }
+                    else{
+                        println("yes internet access")
+                        clearDownloadedData(context)
+                        clearDownloadedScheduleData(context)
+                        _uiState.update { it.copy(
+                            isLoading = false,
+                            isAuthenticated = false,
+                            screen = Screen.OnBoarding,//If failed then got onboard screen
+                            error = "Authentication failed: ${error?.message ?: "Unknown error"}"
+                        ) }
+                    }
+
                 }
 
             } catch (e: Exception) {
@@ -1267,7 +1558,6 @@ class AppViewModel @Inject constructor(
                 _uiState.update { it.copy(
                     isLoading = false,
                     isAuthenticated = false,
-                    screen = Screen.OnBoarding,//If failed then got onboard screen
                     error = "Sign in failed: ${e.message}"
                 ) }
             }
@@ -1409,7 +1699,6 @@ class AppViewModel @Inject constructor(
                 // Update UI state and navigate to OnBoarding
                 _uiState.update { it.copy(
                     isAuthenticated = false,
-                    screen = Screen.OnBoarding,
                     error = null
                 ) }
                 
@@ -1637,6 +1926,40 @@ class AppViewModel @Inject constructor(
             }
         }
     }
+    fun startToLoginAgain(context: Context)
+    {
+        viewModelScope.launch {
+            try {
+                Log.d("PlaylistModeScreen", "Starting login... again")
+
+                println("isInternetConnected::"+isInternetConnected())
+                // Check internet connectivity first
+                if (!isInternetConnected()) {
+                    Log.w("AppViewModel", "No internet connection available, skipping login attempt")
+                    _uiState.update { it.copy(error = "No internet connection. Please check your network and try again.") }
+                    return@launch
+                }
+                
+                Log.d("PlaylistModeScreen", "Internet connection available, proceeding with login")
+                Log.d("PlaylistModeScreen", "authUseCase.ensureValidSession()::${authUseCase.ensureValidSession()}")
+                val email = sharedPreferencesManager?.getStringData(context, EMAIL)
+                val password = sharedPreferencesManager?.getStringData(context, PASSWORD)
+                Log.d("PlaylistModeScreen", "Starting login... email::$email && password::: $PASSWORD")
+                if (!email.isNullOrBlank() && !password.isNullOrBlank()) {
+                    signOut(context)
+                    getRefreshAccessToke(context, email, password)
+                }
+                else {
+                    Log.e("AppViewModel", "No stored credentials found for refresh")
+                    _uiState.update { it.copy(error = "No stored credentials found. Please sign in again.") }
+                }
+            }
+            catch (e: Exception)
+            {
+                e.printStackTrace()
+            }
+        }
+    }
     fun startPeriodicLocalStorageCheck(context: Context) {
         viewModelScope.launch {
             while (isActive) {
@@ -1646,13 +1969,22 @@ class AppViewModel @Inject constructor(
         }
     }
 
+
     fun startPeriodicLoginSessionCheck(context: Context) {
         viewModelScope.launch {
             while (isActive) {
+                if (!isInternetConnected()) {
+                    Log.w("AppViewModel", "No internet connection available, skipping login attempt")
+                    _uiState.update { it.copy(error = "No internet connection. Please check your network and try again.") }
+                    return@launch
+                }
+                Log.d("PlaylistModeScreen", "Starting login check... again")
+                Log.d("PlaylistModeScreen", "authUseCase.ensureValidSession()::${authUseCase.ensureValidSession()}")
                 if (!authUseCase.ensureValidSession()){
                     val email = sharedPreferencesManager?.getStringData(context, EMAIL)
                     val password = sharedPreferencesManager?.getStringData(context, PASSWORD)
                     if (!email.isNullOrBlank() && !password.isNullOrBlank()) {
+                        signOut(context)
                         getRefreshAccessToke(context, email, password)
                     }
                     else {
@@ -2269,7 +2601,11 @@ class AppViewModel @Inject constructor(
             println("Starting telemetry data insertion for device: $deviceId")
             println("Location: $location")
             println("Location type: ${location?.javaClass?.simpleName ?: "null"}")
-            
+            if (!isInternetConnected()) {
+                Log.w("AppViewModel", "No internet connection available, skipping login attempt")
+                _uiState.update { it.copy(error = "No internet connection. Please check your network and try again.") }
+                return@launch
+            }
             while (true) {
                 try {
                     Log.d("AppViewModel", "Getting startTelemetryDataInsertion ensureValidSession: ${authUseCase.ensureValidSession()}")
@@ -2562,7 +2898,6 @@ class AppViewModel @Inject constructor(
         viewModelScope.launch{
             authUseCase.stopDeviceSubscription()
         }
-
     }
 
     /**

@@ -33,6 +33,7 @@ data class AppState(
     val isScheduleSubscriptionActive: Boolean = false,
     val isPlaylistSubscriptionActive: Boolean = false,
     val isOtpSubscriptionActive: Boolean = false,
+    val isConnected: Boolean=false
 
 )
 

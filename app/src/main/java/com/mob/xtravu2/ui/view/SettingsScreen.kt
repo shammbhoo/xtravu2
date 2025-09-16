@@ -495,7 +495,7 @@ fun DevicePairingContent(
     Spacer(modifier = Modifier.height(16.dp))
 
     // Error message display
-    if (error != null) {
+   /* if (error != null) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -509,7 +509,7 @@ fun DevicePairingContent(
                 textAlign = TextAlign.Center
             )
         }
-    }
+    }*/
 }
 
 // Change Password Illustration

@@ -447,8 +447,10 @@ class SupabaseRepository @Inject constructor(
                         filter = "device_id=eq.$deviceId"
                     }
                         .filter { action ->
-                            Log.d("SupabaseRepository", "Received action: ${action.javaClass.simpleName} for device: $deviceId")
-                            action is PostgresAction.Insert || action is PostgresAction.Update
+                            Log.d("SupabaseRepository", "🔔 Received action: ${action.javaClass.simpleName} for device: $deviceId")
+                            val isRelevant = action is PostgresAction.Insert || action is PostgresAction.Update
+                            Log.d("SupabaseRepository", "🔔 Action is relevant: $isRelevant")
+                            isRelevant
                         }
                         .mapNotNull { action ->
                             val record = when (action) {
@@ -484,7 +486,8 @@ class SupabaseRepository @Inject constructor(
 
                     // Subscribe to channel
                     channel.subscribe(blockUntilSubscribed = true)
-                    Log.d("SupabaseRepository", "Channel subscribed successfully for device: $deviceId")
+                    Log.d("SupabaseRepository", "✅ Channel subscribed successfully for device: $deviceId")
+                    Log.d("SupabaseRepository", "🔔 Listening for real-time updates on devices table...")
 
                     // Emit values until something fails
                     emitAll(flow)
@@ -506,46 +509,6 @@ class SupabaseRepository @Inject constructor(
         }
     }
 
-    // Force reconnection to realtime
-    suspend fun forceReconnect() {
-        try {
-            Log.d("SupabaseRepository", "Forcing realtime reconnection...")
-            
-            // Clean up existing channels
-            deviceChannel?.let {
-                try {
-                    it.unsubscribe()
-                    supabaseConfig.realtime.removeChannel(it)
-                } catch (e: Exception) {
-                    Log.w("SupabaseRepository", "Error cleaning up device channel: ${e.message}")
-                }
-            }
-            
-            deviceChannelForSchedule?.let {
-                try {
-                    it.unsubscribe()
-                    supabaseConfig.realtime.removeChannel(it)
-                } catch (e: Exception) {
-                    Log.w("SupabaseRepository", "Error cleaning up schedule channel: ${e.message}")
-                }
-            }
-            
-            // Force disconnect and reconnect
-            try {
-                supabaseConfig.realtime.disconnect()
-                delay(1000) // Wait a bit
-                supabaseConfig.realtime.connect()
-                Log.d("SupabaseRepository", "Realtime reconnected successfully")
-            } catch (e: Exception) {
-                Log.e("SupabaseRepository", "Error during reconnection: ${e.message}", e)
-                throw e
-            }
-            
-        } catch (e: Exception) {
-            Log.e("SupabaseRepository", "Failed to force reconnect: ${e.message}", e)
-            throw e
-        }
-    }
 
     suspend fun stopDeviceSubscriptionForSchedule() {
         deviceChannelForSchedule?.let {
@@ -1006,5 +969,33 @@ class SupabaseRepository @Inject constructor(
         data class Insert(val data: PlaylistData) : PlaylistChange()
         data class Update(val data: PlaylistData) : PlaylistChange()
         data class Delete(val oldData: PlaylistData) : PlaylistChange()
+    }
+    
+    /**
+     * Check if realtime connection is healthy
+     */
+    fun isRealtimeHealthy(): Boolean {
+        return try {
+            // Simple check - try to access realtime config
+            supabaseConfig.realtime != null
+        } catch (e: Exception) {
+            Log.w("SupabaseRepository", "Error checking realtime health: ${e.message}")
+            false
+        }
+    }
+    
+    /**
+     * Force reconnect to realtime
+     */
+    suspend fun forceReconnect() {
+        try {
+            Log.d("SupabaseRepository", "🔄 Force reconnecting to realtime...")
+            supabaseConfig.realtime.disconnect()
+            delay(1000)
+            supabaseConfig.realtime.connect()
+            Log.d("SupabaseRepository", "✅ Realtime reconnected successfully")
+        } catch (e: Exception) {
+            Log.e("SupabaseRepository", "❌ Failed to reconnect to realtime: ${e.message}", e)
+        }
     }
 }
