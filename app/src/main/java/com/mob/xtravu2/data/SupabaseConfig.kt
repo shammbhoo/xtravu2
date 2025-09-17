@@ -1,7 +1,11 @@
 package com.mob.xtravu2.data
 
 import android.util.Log
+import com.mob.xtravu2.XtravuApplication.Companion.context
+import com.russhwolf.settings.Settings
+import com.russhwolf.settings.get
 import io.github.jan.supabase.SupabaseClient
+import io.github.jan.supabase.annotations.SupabaseInternal
 
 
 import io.github.jan.supabase.createSupabaseClient
@@ -18,6 +22,7 @@ import io.github.jan.supabase.realtime.channel
 import io.github.jan.supabase.storage.Storage
 import io.github.jan.supabase.storage.storage
 import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.plugins.defaultRequest
 import kotlinx.coroutines.delay
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -30,10 +35,14 @@ class SupabaseConfig @Inject constructor() {
         // TODO: Replace with your actual Supabase project URL and anon key
         private const val SUPABASE_URL = "https://qnychtapequjwndsblki.supabase.co"
         const val SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFueWNodGFwZXF1anduZHNibGtpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTQ2MzU0NTcsImV4cCI6MjA3MDIxMTQ1N30.i79ADYEa0NeWr8yd4a2QPibRiRk9-9BWaBJ6eTZQRmE"
+
     }
     
+    @OptIn(SupabaseInternal::class)
     private val client: SupabaseClient by lazy {
         try {
+            val myDeviceId= android.provider.Settings.Secure.getString(context.contentResolver,
+                android.provider.Settings.Secure.ANDROID_ID)
             Log.d(TAG, "Initializing Supabase client...")
             createSupabaseClient(
                 supabaseUrl = SUPABASE_URL,
@@ -46,6 +55,16 @@ class SupabaseConfig @Inject constructor() {
                 
                 // Use OkHttp engine with WebSocket support and better Android compatibility
                 httpEngine = OkHttp.create()
+                // Add global headers
+                // ✅ Add global headers
+                httpConfig {
+                    defaultRequest {
+                        headers.append(
+                            "x-postgrest-jwt-claims",
+                            """{"device_id":"$myDeviceId"}"""
+                        )
+                    }
+                }
             }.also {
                 Log.d(TAG, "Supabase client initialized successfully")
             }
