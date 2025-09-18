@@ -642,7 +642,7 @@ fun SettingsScreen(viewModel: AppViewModel) {
     // Generate OTP only once when the screen is displayed
     LaunchedEffect(deviceId) {
         if (deviceId.isNotEmpty()) {
-            viewModel.generateDeviceOtp(deviceId, useSimpleQRFormat)
+            viewModel.generateDeviceOtp(context,deviceId, useSimpleQRFormat)
         }
     }
 
@@ -663,7 +663,7 @@ fun SettingsScreen(viewModel: AppViewModel) {
         useSimpleQRFormat = !useSimpleQRFormat
         // Regenerate QR code with new format
         if (deviceId.isNotEmpty()) {
-            viewModel.generateDeviceOtp(deviceId, useSimpleQRFormat)
+            viewModel.generateDeviceOtp(context,deviceId, useSimpleQRFormat)
         }
     }
 

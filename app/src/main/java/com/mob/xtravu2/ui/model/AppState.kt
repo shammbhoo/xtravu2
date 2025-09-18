@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import com.mob.xtravu2.data.model.PlayerContainer
 import com.mob.xtravu2.data.model.PlaylistConfig
 import com.mob.xtravu2.data.model.ScheduleJsonConfig
+import com.mob.xtravu2.data.model.UpdateInfo
 import com.mob.xtravu2.utils.FileDownloadManager
 
 data class AppState(
@@ -33,7 +34,9 @@ data class AppState(
     val isScheduleSubscriptionActive: Boolean = false,
     val isPlaylistSubscriptionActive: Boolean = false,
     val isOtpSubscriptionActive: Boolean = false,
-    val isConnected: Boolean=false
+    val isApkVersionSubscriptionActive: Boolean = false,
+    val isConnected: Boolean=false,
+    val updateInfo: UpdateInfo?=null
 
 )
 

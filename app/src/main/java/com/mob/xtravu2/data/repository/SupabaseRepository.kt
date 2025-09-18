@@ -9,6 +9,7 @@ import com.mob.xtravu2.data.model.GenerateDeviceOtp
 import com.mob.xtravu2.data.model.Otp
 import com.mob.xtravu2.data.model.PlaylistData
 import com.mob.xtravu2.data.model.ScheduleJsonConfig
+import com.mob.xtravu2.data.model.UpdateInfo
 import io.github.jan.supabase.gotrue.providers.builtin.Email
 import io.github.jan.supabase.gotrue.user.UserInfo
 import io.github.jan.supabase.postgrest.query.Columns
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
+import okhttp3.internal.notify
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -36,6 +38,9 @@ class SupabaseRepository @Inject constructor(
 )
 {
     private var deviceChannel: RealtimeChannel? = null
+
+
+    private var deviceChannelForApkVersion: RealtimeChannel? = null
 
     private var deviceChannelForSchedule: RealtimeChannel? = null
 
@@ -271,6 +276,23 @@ class SupabaseRepository @Inject constructor(
             Result.failure(e)
         }
     }
+
+    suspend fun getOtpData(deviceId: String): Result<Otp?> {
+        return try {
+            val response = supabaseConfig.database
+                .from("otp")
+                .select(){
+                    filter {
+                        eq("device_id", deviceId)
+                    }
+                }
+            val devices = response.decodeList<Otp>()
+            Result.success(devices.firstOrNull())
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun generateToOtp(deviceId: String): String? {
         Log.d("SupabaseRepository", "Generating OTP for deviceID: $deviceId")
 
@@ -282,6 +304,8 @@ class SupabaseRepository @Inject constructor(
 
                 val response = supabaseConfig.database
                     .rpc("generate_device_otp", mapOf("p_device_id" to deviceId))
+              /*  val response = supabaseConfig.database
+                    .rpc("generate_device_otp")*/
 
                 Log.d("SupabaseRepository", "OTP generated successfully")
                 return response.data
@@ -409,10 +433,95 @@ class SupabaseRepository @Inject constructor(
     }
 
 
+// subscribe to listen the apk version changes
+
+    suspend fun subscribeToApkVersionChanges(): Flow<UpdateInfo> {
+        val deviceId="1"
+        Log.d("SupabaseRepository", "Starting subscription to ApkVersion changes for deviceId: $deviceId")
+
+        try {
+            // Connect first
+            supabaseConfig.realtime.connect()
+            Log.d("SupabaseRepository", "Realtime connection for ApkVersion established")
+
+            // Remove previous channel if exists
+            deviceChannelForApkVersion?.let {
+                it.unsubscribe()
+                supabaseConfig.realtime.removeChannel(it)
+            }
+
+            val channel: RealtimeChannel = supabaseConfig.realtime.channel("realtime:public:apk_version")
+            deviceChannelForApkVersion = channel
+
+            Log.d("SupabaseRepository", "Channel created: realtime:public:apk_version")
+
+            // Create flow for changes
+            val flow = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
+                table = "apk_version"
+                filter = "id=eq.$deviceId"
+            }
+                .filter { action ->
+                    Log.d("SupabaseRepository", "ApkVersion Received action: $action")
+                    action is PostgresAction.Insert || action is PostgresAction.Update
+                }
+                .map { action ->
+                    Log.d("SupabaseRepository", "ApkVersion Processing action: $action")
+                    val record = when (action) {
+                        is PostgresAction.Insert -> {
+                            Log.d("SupabaseRepository", "ApkVersion Insert action record: ${action.record}")
+                            action.record
+                        }
+                        is PostgresAction.Update -> {
+                            Log.d("SupabaseRepository", "ApkVersion Update action record: ${action.record}")
+                            action.record
+                        }
+                        else -> {
+                            Log.d("SupabaseRepository", "ApkVersion Unknown action type: ${action.javaClass.simpleName}")
+                            emptyMap()
+                        }
+                    }
+
+                    Log.d("SupabaseRepository", "ApkVersion Raw record data: $record")
+
+                    // Check if record is empty
+                    if (record.isEmpty()) {
+                        Log.w("SupabaseRepository", "ApkVersion Empty record received from Supabase")
+                    }
+
+                    val gson = Gson()
+                    // val json = gson.toJson(record)
+                    val udateInfoData: UpdateInfo = gson.fromJson("$record", UpdateInfo::class.java)
+                    println("by  Apk version version name::"+udateInfoData.version_name)
+                    println("udateInfoData::$udateInfoData")
+
+                    val deviceEmail=record["device_email"]
+                    println("deviceEmaildeviceEmail::$deviceEmail")
 
 
+                    Log.d("SupabaseRepository", "Created Otp object: $udateInfoData")
+                    udateInfoData
+                }
 
-       fun subscribeToCheckDevicesForPlaylistUpdate(deviceId: String): Flow<Devices> {
+            // Must subscribe AFTER setting flow
+            channel.subscribe(blockUntilSubscribed = true)
+            Log.d("SupabaseRepository", "Apk version Channel subscribed successfully")
+
+            return flow
+
+        } catch (e: Exception) {
+            Log.e("SupabaseRepository", "Error in subscribeToDeviceChanges: ${e.message}", e)
+            throw e
+        }
+    }
+
+    suspend fun stopAPKVersionSubscription() {
+        deviceChannelForApkVersion?.let {
+            it.unsubscribe()
+            supabaseConfig.realtime.removeChannel(it)
+            deviceChannelForApkVersion = null
+        }
+    }
+    fun subscribeToCheckDevicesForPlaylistUpdate(deviceId: String): Flow<Devices> {
         return flow {
             while (true) {
                 try {
@@ -535,7 +644,21 @@ class SupabaseRepository @Inject constructor(
             false
         }
     }
-
+    suspend fun getApkUpdateVersionData(): Result<UpdateInfo?> {
+        return try {
+            val response = supabaseConfig.database
+                .from("apk_version")
+                .select() {
+                    filter{
+                        eq("id", "1")
+                    }
+                }
+            val playlist = response.decodeList<UpdateInfo>()
+            Result.success(playlist.firstOrNull())
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 
     suspend fun getPlaylistChangeData(playlist_id: String): Result<PlaylistData?> {
         return try {

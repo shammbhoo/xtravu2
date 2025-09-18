@@ -6,6 +6,7 @@ import com.mob.xtravu2.data.model.GenerateDeviceOtp
 import com.mob.xtravu2.data.model.Otp
 import com.mob.xtravu2.data.model.PlaylistData
 import com.mob.xtravu2.data.model.ScheduleJsonConfig
+import com.mob.xtravu2.data.model.UpdateInfo
 import com.mob.xtravu2.data.repository.SupabaseRepository
 import io.github.jan.supabase.gotrue.user.UserInfo
 import io.github.jan.supabase.realtime.PostgresAction
@@ -29,11 +30,18 @@ class AuthUseCase @Inject constructor(
     suspend fun getDeviceInfo() : Result<GenerateDeviceOtp?>{
         return supabaseRepository.getDevice()
     }
-    suspend fun getOtp(deviceId: String) : String?{
+    suspend fun generateToOtp(deviceId: String) : String?{
         return supabaseRepository.generateToOtp(deviceId)
     }
+    suspend fun getOtpData(deviceId: String) : Result<Otp?>{
+        return supabaseRepository.getOtpData(deviceId)
+    }
+
     suspend fun subscribeToDeviceChanges(deviceId: String): Flow<Otp>{
         return supabaseRepository.subscribeToDeviceChanges(deviceId)
+    }
+    suspend fun subscribeToApkVersionChanges() : Flow<UpdateInfo>{
+        return supabaseRepository.subscribeToApkVersionChanges()
     }
     suspend fun insertDeviceTelemetryData(deviceTelemetry: DeviceTelemetry) : Result<DeviceTelemetry>{
         return supabaseRepository.insertDeviceTelemetryData(deviceTelemetry)
@@ -43,6 +51,9 @@ class AuthUseCase @Inject constructor(
         return supabaseRepository.subscribeToCheckDevicesForPlaylistUpdate(deviceId)
     }
 
+    suspend fun getApkUpdateVersionData() : Result<UpdateInfo?>{
+        return supabaseRepository.getApkUpdateVersionData()
+    }
 
 
     suspend fun getPlaylistData(playlist_id: String) : Result<PlaylistData?>{
@@ -57,7 +68,9 @@ class AuthUseCase @Inject constructor(
     suspend fun stopDeviceSubscriptionSchedule() {
         supabaseRepository.stopDeviceSubscriptionForSchedule()
     }
-
+    suspend fun stopApkVersionSubscription() {
+        supabaseRepository.stopAPKVersionSubscription()
+    }
     suspend fun subscribeToCheckScheduleJsonUpdate(deviceId: String) : Flow<SupabaseRepository.ScheduleChange?>{
         return supabaseRepository.subscribeToCheckScheduleJsonUpdated(deviceId)
     }

@@ -37,12 +37,13 @@ class SupabaseConfig @Inject constructor() {
         const val SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFueWNodGFwZXF1anduZHNibGtpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTQ2MzU0NTcsImV4cCI6MjA3MDIxMTQ1N30.i79ADYEa0NeWr8yd4a2QPibRiRk9-9BWaBJ6eTZQRmE"
 
     }
-    
+
     @OptIn(SupabaseInternal::class)
     private val client: SupabaseClient by lazy {
         try {
             val myDeviceId= android.provider.Settings.Secure.getString(context.contentResolver,
                 android.provider.Settings.Secure.ANDROID_ID)
+            Log.d(TAG, "Device id:: $myDeviceId")
             Log.d(TAG, "Initializing Supabase client...")
             createSupabaseClient(
                 supabaseUrl = SUPABASE_URL,
@@ -52,19 +53,36 @@ class SupabaseConfig @Inject constructor() {
                 install(Postgrest)
                 install(Realtime)
                 install(Storage)
-                
+
                 // Use OkHttp engine with WebSocket support and better Android compatibility
-                httpEngine = OkHttp.create()
-                // Add global headers
-                // ✅ Add global headers
-                httpConfig {
-                    defaultRequest {
+                httpEngine = OkHttp.create {
+                    addInterceptor { chain ->
+                        val request = chain.request()
+                        Log.d("HTTP-REQ", "Headers: ${request.headers}")
+                        chain.proceed(request)
+                    }
+                }
+
+                // ✅ Correct way: use DefaultRequest plugin
+               /* httpConfig {
+                    install(io.ktor.client.plugins.DefaultRequest) {
                         headers.append(
-                            "x-postgrest-jwt-claims",
+                            "X-Postgrest-Claims",
                             """{"device_id":"$myDeviceId"}"""
                         )
                     }
-                }
+                }*/
+                // Add global headers
+                // ✅ Add global headers
+               /* httpConfig {
+                    defaultRequest {
+                        Log.d(TAG, "Device id 2:: $myDeviceId")
+                        headers.append(
+                            "X_Postgrest_Claims",
+                            """{"device_id":"$myDeviceId"}"""
+                        )
+                    }
+                }*/
             }.also {
                 Log.d(TAG, "Supabase client initialized successfully")
             }
@@ -73,7 +91,7 @@ class SupabaseConfig @Inject constructor() {
             throw e
         }
     }
-    
+
     val auth get() = client.auth
     val database get() = client.postgrest
     val realtime get() = client.realtime

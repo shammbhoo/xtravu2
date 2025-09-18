@@ -32,6 +32,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import com.mob.xtravu2.utils.NetworkMonitor
 import kotlinx.coroutines.delay
+import com.mob.xtravu2.data.manager.UpdateManager
+import com.mob.xtravu2.data.manager.UpdateState
+import com.mob.xtravu2.data.model.DownloadProgress
+import com.mob.xtravu2.ui.components.UpdateDialog
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import javax.inject.Inject
 
 
 @AndroidEntryPoint
@@ -39,6 +48,10 @@ class MainActivity : ComponentActivity() {
     
     // Store reference to the ViewModel for remote navigation
     private lateinit var appViewModel: AppViewModel
+    
+    // Update manager for auto-update functionality
+    @Inject
+    lateinit var updateManager: UpdateManager
 
     
     // Overlay permission request launcher
@@ -53,6 +66,19 @@ class MainActivity : ComponentActivity() {
             Log.w("MainActivity", "❌ Overlay permission denied")
             // Permission denied, handle accordingly
             onOverlayPermissionDenied()
+        }
+    }
+    
+    // Install permission request launcher
+    private val installPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            Log.d("MainActivity", "✅ Install permission granted")
+            onInstallPermissionGranted()
+        } else {
+            Log.w("MainActivity", "❌ Install permission denied")
+            onInstallPermissionDenied()
         }
     }
     
@@ -72,6 +98,16 @@ class MainActivity : ComponentActivity() {
             val viewModel: AppViewModel = hiltViewModel()
             appViewModel = viewModel // Store reference for remote navigation
             val uiState = viewModel.uiState.collectAsState()
+            
+            // Update state and download progress
+            val updateState by updateManager.updateState.collectAsState()
+            val downloadProgress by updateManager.downloadProgress.collectAsState()
+            val coroutineScope = rememberCoroutineScope()
+            
+            // Get update info from ViewModel
+            val updateInfo = uiState.value.updateInfo
+            
+            // Subscribe to device changes only once when the screen is displayed
             LaunchedEffect(key1= Unit) {
                 // Initialize network monitoring first
                 viewModel.initializeNetworkMonitor(this@MainActivity)
@@ -79,8 +115,39 @@ class MainActivity : ComponentActivity() {
                 delay(500)
                 Log.d("MainActivity", "Internet connection available, retrying login222")
                 viewModel.startToLoginAgain(this@MainActivity)
+                
+                // Subscribe to APK version changes after a delay to ensure app is initialized
+                delay(2000)
+                Log.d("MainActivity", "Subscribing to APK version changes...")
+                viewModel.subscribeToApkVersionChanges(this@MainActivity)
+                Log.d("MainActivity", "Getting the APK version changes...")
+                viewModel.getApkUpdateVersionData()
+
+                delay(2000)
             }
             
+            DisposableEffect(Unit) {
+                onDispose {
+                    Log.d("MainActivity", "Stopping Apkversion subscription on dispose")
+                    viewModel.stopApkVersionSubscription()
+                }
+            }
+            
+            // Handle update info changes from ViewModel
+            LaunchedEffect(updateInfo) {
+                if (updateInfo != null) {
+                    Log.d("MainActivity", "Update info received from ViewModel: ${updateInfo.version_name}")
+                    // Check if update is needed
+                    val currentVersion = updateManager.getCurrentAppVersion(this@MainActivity)
+                    if (updateManager.isUpdateNeeded(currentVersion, updateInfo)) {
+                        Log.d("MainActivity", "Update needed: ${updateInfo.version_name}")
+                        // Trigger update available state
+                        updateManager.setUpdateAvailable(updateInfo)
+                    } else {
+                        Log.d("MainActivity", "No update needed, app is up to date")
+                    }
+                }
+            }
             // Monitor internet connectivity changes and retry login when connection is restored
             LaunchedEffect(Unit) {
                 while (true) {
@@ -111,6 +178,98 @@ class MainActivity : ComponentActivity() {
                 Screen.OnBoarding -> OnBoardingScreen(viewModel)
                 Screen.Player -> PlayerScreen(viewModel)
                 Screen.Settings -> SettingsScreen(viewModel)
+            }
+            
+            // Update dialog
+            UpdateDialog(
+                updateState = updateState,
+                downloadProgress = downloadProgress,
+                onUpdateClick = {
+                    val currentUpdateState = updateState
+                    when (currentUpdateState) {
+                        is UpdateState.UpdateAvailable -> {
+                            coroutineScope.launch {
+                                updateManager.startDownload(this@MainActivity, currentUpdateState.updateInfo.apk_url)
+                            }
+                        }
+                        else -> { /* Do nothing */ }
+                    }
+                },
+                onLaterClick = {
+                    updateManager.resetState(this@MainActivity)
+                },
+                onInstallClick = { apkPath ->
+                    updateManager.installApk(this@MainActivity, apkPath)
+                },
+                onDismiss = {
+                    updateManager.resetState(this@MainActivity)
+                }
+            )
+            
+            // Collect download progress from UpdateDownloadService and forward to UpdateManager
+            LaunchedEffect(Unit) {
+                updateManager.updateDownloadService.downloadProgress.collect { progress ->
+                    updateManager.updateDownloadProgress(progress)
+                }
+            }
+            
+            // Check for pending installation when app resumes
+            LaunchedEffect(Unit) {
+                // Check immediately when composable starts
+                updateManager.checkPendingInstallation(this@MainActivity)
+            }
+            
+            // Cleanup when composable is disposed
+            DisposableEffect(Unit) {
+                onDispose {
+                    // Clean up any pending downloads and receivers
+                    updateManager.cleanup(this@MainActivity)
+                }
+            }
+            
+            // Handle download completion
+            LaunchedEffect(downloadProgress) {
+                val currentDownloadProgress = downloadProgress
+                Log.d("MainActivity", "Download progress changed: $currentDownloadProgress")
+                if (currentDownloadProgress is DownloadProgress.Completed) {
+                    Log.d("MainActivity", "Download completed, starting installation...")
+                    // Update state to installing
+                    updateManager.setUpdateState(com.mob.xtravu2.data.manager.UpdateState.Installing)
+                    
+                    // Check if we have permission to install packages
+                    if (updateManager.canInstallPackages(this@MainActivity)) {
+                        updateManager.installApk(this@MainActivity, currentDownloadProgress.filePath)
+                        // Dismiss dialog after installation starts
+                        delay(3000) // Give user time to see the installing dialog
+                        updateManager.resetState(this@MainActivity)
+                    } else {
+                        // Request permission to install packages
+                        updateManager.requestInstallPermission(this@MainActivity, currentDownloadProgress.filePath)
+                    }
+                }
+            }
+            
+            // Handle installing state timeout
+            LaunchedEffect(updateState) {
+                if (updateState is UpdateState.Installing) {
+                    // Auto-dismiss installing dialog after 5 seconds
+                    delay(5000)
+                    if (updateState is UpdateState.Installing) {
+                        Log.d("MainActivity", "Installing dialog timeout, dismissing...")
+                        updateManager.resetState(this@MainActivity)
+                    }
+                }
+            }
+            
+            // Periodic progress checking during download
+            LaunchedEffect(Unit) {
+                while (true) {
+                    if (updateState is UpdateState.Downloading) {
+                        Log.d("MainActivity", "Checking download progress...")
+                        updateManager.checkDownloadProgress(this@MainActivity)
+                    }
+                    delay(1000) // Check every second
+                }
             }
         }
         
@@ -299,7 +458,14 @@ class MainActivity : ComponentActivity() {
         window.decorView.post {
             enableImmersiveMode()
         }
-
+        
+        // Check for pending installation when activity resumes
+        if (::updateManager.isInitialized) {
+            Log.d("MainActivity", "onResume: Checking for pending installation...")
+            updateManager.checkPendingInstallation(this)
+        } else {
+            Log.d("MainActivity", "onResume: UpdateManager not initialized yet")
+        }
     }
     
     override fun onPause() {
@@ -316,6 +482,8 @@ class MainActivity : ComponentActivity() {
         if (::appViewModel.isInitialized) {
             appViewModel.stopNetworkMonitoring()
         }
+        // Cleanup update manager
+        updateManager.cleanup(this)
     }
     
     /**
@@ -368,6 +536,9 @@ class MainActivity : ComponentActivity() {
             // You might want to add a method in AppViewModel to handle this
             // appViewModel.onOverlayPermissionGranted()
         }
+        
+        // Request install unknown apps permission after overlay permission
+        requestInstallPermissionIfNeeded()
     }
     
     /**
@@ -380,6 +551,26 @@ class MainActivity : ComponentActivity() {
         
         // You might want to show a dialog explaining why this permission is needed
         showOverlayPermissionDeniedDialog()
+    }
+    
+    /**
+     * Called when install permission is granted
+     */
+    private fun onInstallPermissionGranted() {
+        Log.d("MainActivity", "🎉 Install permission granted - app updates can now be installed automatically")
+        // Check for any pending installations
+        if (::updateManager.isInitialized) {
+            updateManager.checkPendingInstallation(this)
+        }
+    }
+    
+    /**
+     * Called when install permission is denied
+     */
+    private fun onInstallPermissionDenied() {
+        Log.w("MainActivity", "⚠️ Install permission denied - app updates will need manual installation")
+        // You can show a dialog or notification to inform the user
+        // about the consequences of not having install permission
     }
     
     /**
@@ -410,6 +601,32 @@ class MainActivity : ComponentActivity() {
         requestOverlayPermission()
     }
     
+    /**
+     * Request install unknown apps permission if needed
+     */
+    private fun requestInstallPermissionIfNeeded() {
+        if (::updateManager.isInitialized) {
+            if (!updateManager.canInstallPackages(this)) {
+                Log.d("MainActivity", "Requesting install unknown apps permission...")
+                requestInstallPermission()
+            } else {
+                Log.d("MainActivity", "Install unknown apps permission already granted")
+            }
+        } else {
+            Log.w("MainActivity", "UpdateManager not initialized, cannot check install permission")
+        }
+    }
+    
+    /**
+     * Request install permission by opening system settings
+     */
+    private fun requestInstallPermission() {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            val intent = Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)
+            intent.data = Uri.parse("package:${packageName}")
+            installPermissionLauncher.launch(intent)
+        }
+    }
     
     /**
      * Keep screen awake using window flags

@@ -14,8 +14,8 @@ android {
         applicationId = "com.mob.xtravu2"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 3
+        versionName = "1.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -109,4 +109,9 @@ dependencies {
 
      // ✅ Google Play Services Location
     implementation("com.google.android.gms:play-services-location:21.0.1")
+    
+    // ✅ Auto-update dependencies
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.squareup.okhttp3:logging-interceptor:4.12.0")
+    implementation("androidx.work:work-runtime-ktx:2.9.0")
 }
