@@ -132,6 +132,7 @@ class MainActivity : ComponentActivity() {
                     viewModel.stopApkVersionSubscription()
                 }
             }
+
             
             // Handle update info changes from ViewModel
             LaunchedEffect(updateInfo) {

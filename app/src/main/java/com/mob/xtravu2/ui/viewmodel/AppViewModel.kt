@@ -2,8 +2,10 @@ package com.mob.xtravu2.ui.viewmodel
 
 import android.app.Activity
 import android.content.Context
+import android.graphics.Bitmap
 import android.provider.Settings
 import android.util.Log
+import android.view.View
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.gson.Gson
@@ -15,7 +17,6 @@ import com.mob.xtravu2.data.model.PlaylistConfig
 import com.mob.xtravu2.data.model.PlaylistItem
 import com.mob.xtravu2.data.model.ScheduleJsonConfig
 import com.mob.xtravu2.data.model.ServerPlaylistConfig
-import com.mob.xtravu2.data.model.UpdateInfo
 import com.mob.xtravu2.data.repository.SupabaseRepository
 import com.mob.xtravu2.domain.usecase.AuthUseCase
 import com.mob.xtravu2.ui.model.AppState
@@ -39,6 +40,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URL
 import javax.inject.Inject
@@ -183,7 +185,7 @@ class AppViewModel @Inject constructor(
 
                         // Small delay before starting subscriptions
                         delay(500)
-                        subcribeChannelForPlaylistScheduleData(context,deviceId)
+                        subcribeAllChannels(context,deviceId)
 
                         // Start periodic login check
                         Log.d("AppViewModel", "🔄 Starting periodic login check...")
@@ -216,6 +218,10 @@ class AppViewModel @Inject constructor(
         sharedPreferencesManager!!.saveDeviceId(context,deviceId)
         return deviceId
 
+    }
+    fun getOrganizationId(context: Context): String {
+        val deviceId= sharedPreferencesManager!!.getOrganizationId(context)
+        return deviceId!!
     }
     
     // SharedPreferences methods for settings
@@ -260,6 +266,434 @@ class AppViewModel @Inject constructor(
             println("Device info::$deviceData")
         }
     }
+    fun Bitmap.ensureSoftwareBitmap(): Bitmap {
+        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O && 
+                   this.config == Bitmap.Config.HARDWARE) {
+            // Copy to a mutable ARGB_8888 bitmap
+            this.copy(Bitmap.Config.ARGB_8888, false)
+        } else {
+            this
+        }
+    }
+    fun uploadScreenShotFile(organizationId: String,
+                              deviceId: String,
+                              bucket: String,
+                              view: View) {
+         viewModelScope.launch {
+            try {
+                if (!isInternetConnected()) {
+                    Log.w("AppViewModel", "No internet connection available, skipping screenshot upload")
+                    _uiState.update { it.copy(error = "No internet connection. Please check your network and try again.") }
+                    return@launch
+                }
+
+                Log.d("AppViewModel", "📸 Starting screenshot capture...")
+                Log.d("AppViewModel", "View dimensions: ${view.width}x${view.height}")
+                
+                // Ensure view is laid out and visible
+                if (view.width <= 0 || view.height <= 0) {
+                    Log.w("AppViewModel", "View not properly laid out, waiting...")
+                    delay(500) // Wait for layout
+                }
+
+                // Additional delay to ensure content is fully rendered
+                // This is especially important for videos, images, and WebViews
+                Log.d("AppViewModel", "Waiting for content to fully render...")
+                delay(1000) // Give extra time for complex content to render
+
+                // Force a layout pass to ensure all content is properly rendered
+                forceViewLayout(view)
+
+                // Use enhanced screenshot capture that handles WebViews and complex content
+                val bitmap = captureEnhancedScreenshot(view)
+
+                if (bitmap == null) {
+                    Log.e("AppViewModel", "Failed to capture screenshot")
+                    return@launch
+                }
+
+                Log.d("AppViewModel", "📸 Screenshot captured: ${bitmap.width}x${bitmap.height}")
+                
+                // Ensure software-compatible bitmap before compress
+                val safeBitmap = bitmap.ensureSoftwareBitmap()
+                
+                // Validate bitmap content
+                if (isBitmapBlank(safeBitmap)) {
+                    Log.w("AppViewModel", "Screenshot appears to be blank, retrying with alternative method...")
+                    val retryBitmap = captureScreenshotWithDraw(view)
+                    if (retryBitmap != null && !isBitmapBlank(retryBitmap)) {
+                        retryBitmap.recycle() // Clean up
+                        return@launch
+                    }
+                    Log.e("AppViewModel", "All screenshot methods failed to capture content")
+                    return@launch
+                }
+
+                // Convert to byte array with high quality
+                val outputStream = ByteArrayOutputStream()
+                val success = safeBitmap.compress(Bitmap.CompressFormat.PNG, 100, outputStream)
+                
+                if (!success) {
+                    Log.e("AppViewModel", "Failed to compress bitmap")
+                    return@launch
+                }
+                
+                val byteArray = outputStream.toByteArray()
+                Log.d("AppViewModel", "📸 Screenshot compressed: ${byteArray.size} bytes")
+
+                // Build upload path
+                val fileName = "screenshot_${System.currentTimeMillis()}.png"
+                val path = "$organizationId/$deviceId/$fileName"
+                Log.d("AppViewModel", "📤 Uploading file to path: $path")
+
+                val result = authUseCase.uploadFile(bucket, path, byteArray)
+                result.fold(
+                    onSuccess = { result ->
+                        Log.d("AppViewModel", "🎉 Screenshot uploaded successfully!")
+                        Log.d("AppViewModel", "📤 Upload result: $result")
+                    },
+                    onFailure = { exception ->
+                        exception.printStackTrace()
+                        Log.e("AppViewModel", "❌ Failed to upload screenshot: ${exception.message}", exception)
+                    }
+                )
+                
+                // Clean up
+                safeBitmap.recycle()
+                bitmap.recycle()
+                
+            } catch (e: Exception) {
+                Log.e("AppViewModel", "❌ Error in screenshot capture: ${e.message}", e)
+                e.printStackTrace()
+            }
+        }
+    }
+
+    /**
+     * Captures screenshot using PixelCopy (API 26+) for better quality
+     */
+    @androidx.annotation.RequiresApi(android.os.Build.VERSION_CODES.O)
+    private suspend fun captureScreenshotWithPixelCopy(view: View): Bitmap? {
+        return try {
+            val activity = view.context as? Activity ?: return null
+            val window = activity.window ?: return null
+            
+            val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            
+            val location = IntArray(2)
+            view.getLocationInWindow(location)
+            
+            val rect = android.graphics.Rect(
+                location[0], 
+                location[1], 
+                location[0] + view.width, 
+                location[1] + view.height
+            )
+            
+            val handler = android.os.Handler(android.os.Looper.getMainLooper())
+            
+            // Use PixelCopy for better quality
+            android.view.PixelCopy.request(
+                window,
+                rect,
+                bitmap,
+                { result ->
+                    if (result != android.view.PixelCopy.SUCCESS) {
+                        Log.w("AppViewModel", "PixelCopy failed with result: $result")
+                    }
+                },
+                handler
+            )
+            
+            // Wait a bit for the copy to complete
+            delay(100)
+            bitmap
+        } catch (e: Exception) {
+            Log.e("AppViewModel", "PixelCopy failed: ${e.message}", e)
+            null
+        }
+    }
+
+    /**
+     * Captures screenshot using traditional View.draw() method
+     */
+    private fun captureScreenshotWithDraw(view: View): Bitmap? {
+        return try {
+            // Ensure view is properly laid out
+            view.measure(
+                View.MeasureSpec.makeMeasureSpec(view.width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(view.height, View.MeasureSpec.EXACTLY)
+            )
+            view.layout(0, 0, view.width, view.height)
+            
+            val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bitmap)
+            
+            // Set background to ensure we capture something
+            canvas.drawColor(android.graphics.Color.BLACK)
+            
+            // Draw the view
+            view.draw(canvas)
+            
+            bitmap
+        } catch (e: Exception) {
+            Log.e("AppViewModel", "View.draw() capture failed: ${e.message}", e)
+            null
+        }
+    }
+
+    /**
+     * Checks if a bitmap is essentially blank (all pixels are the same color)
+     */
+    private fun isBitmapBlank(bitmap: Bitmap): Boolean {
+        if (bitmap.isRecycled) return true
+        
+        return try {
+            val width = bitmap.width
+            val height = bitmap.height
+            
+            if (width <= 0 || height <= 0) return true
+            
+            // Sample a few pixels to check if they're all the same
+            val sampleSize = minOf(width, height, 10)
+            val stepX = width / sampleSize
+            val stepY = height / sampleSize
+            
+            val firstPixel = bitmap.getPixel(0, 0)
+            
+            for (i in 0 until sampleSize) {
+                for (j in 0 until sampleSize) {
+                    val x = minOf(i * stepX, width - 1)
+                    val y = minOf(j * stepY, height - 1)
+                    val pixel = bitmap.getPixel(x, y)
+                    if (pixel != firstPixel) {
+                        return false // Found different pixel, not blank
+                    }
+                }
+            }
+            
+            true // All sampled pixels are the same
+        } catch (e: Exception) {
+            Log.e("AppViewModel", "Error checking if bitmap is blank: ${e.message}", e)
+            true // Assume blank on error
+        }
+    }
+
+    /**
+     * Enhanced screenshot capture that handles WebViews, videos, and other complex content
+     */
+    private suspend fun captureEnhancedScreenshot(view: View): Bitmap? {
+        return try {
+            Log.d("AppViewModel", "📸 Starting enhanced screenshot capture...")
+            
+            // First try to find and capture WebViews specifically
+            val webViewBitmap = captureWebViewScreenshots(view)
+            if (webViewBitmap != null && !isBitmapBlank(webViewBitmap)) {
+                Log.d("AppViewModel", "📸 Captured WebView content successfully")
+                return webViewBitmap
+            }
+
+            // Try to capture video content specifically
+            val videoBitmap = captureVideoScreenshots(view)
+            if (videoBitmap != null && !isBitmapBlank(videoBitmap)) {
+                Log.d("AppViewModel", "📸 Captured video content successfully")
+                return videoBitmap
+            }
+
+            // If no special content found, try regular methods
+            val regularBitmap = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                captureScreenshotWithPixelCopy(view)
+            } else {
+                captureScreenshotWithDraw(view)
+            }
+
+            regularBitmap
+        } catch (e: Exception) {
+            Log.e("AppViewModel", "Enhanced screenshot capture failed: ${e.message}", e)
+            null
+        }
+    }
+
+    /**
+     * Specifically captures video player content
+     */
+    private fun captureVideoScreenshots(view: View): Bitmap? {
+        return try {
+            val playerViews = findPlayerViewsInView(view)
+            if (playerViews.isEmpty()) {
+                Log.d("AppViewModel", "No video players found in view hierarchy")
+                return null
+            }
+
+            Log.d("AppViewModel", "Found ${playerViews.size} video player(s), capturing...")
+            
+            // Use the first visible PlayerView
+            val playerView = playerViews.firstOrNull { it.visibility == View.VISIBLE }
+            if (playerView == null) {
+                Log.w("AppViewModel", "No visible video player found")
+                return null
+            }
+
+            // Try to capture the video player content
+            val bitmap = Bitmap.createBitmap(
+                playerView.width, 
+                playerView.height, 
+                Bitmap.Config.ARGB_8888
+            )
+            val canvas = android.graphics.Canvas(bitmap)
+            canvas.drawColor(android.graphics.Color.BLACK) // Black background for video
+            playerView.draw(canvas)
+            
+            Log.d("AppViewModel", "📸 Video player captured: ${bitmap.width}x${bitmap.height}")
+            return bitmap
+        } catch (e: Exception) {
+            Log.e("AppViewModel", "Video capture failed: ${e.message}", e)
+            null
+        }
+    }
+
+    /**
+     * Recursively finds all PlayerView instances in the view hierarchy
+     */
+    private fun findPlayerViewsInView(view: View): List<androidx.media3.ui.PlayerView> {
+        val playerViews = mutableListOf<androidx.media3.ui.PlayerView>()
+        
+        fun findPlayerViewsRecursive(v: View) {
+            if (v is androidx.media3.ui.PlayerView) {
+                playerViews.add(v)
+            } else if (v is android.view.ViewGroup) {
+                for (i in 0 until v.childCount) {
+                    findPlayerViewsRecursive(v.getChildAt(i))
+                }
+            }
+        }
+        
+        findPlayerViewsRecursive(view)
+        return playerViews
+    }
+
+    /**
+     * Specifically captures WebView content using WebView.capturePicture()
+     */
+    private fun captureWebViewScreenshots(view: View): Bitmap? {
+        return try {
+            val webViews = findWebViewsInView(view)
+            if (webViews.isEmpty()) {
+                Log.d("AppViewModel", "No WebViews found in view hierarchy")
+                return null
+            }
+
+            Log.d("AppViewModel", "Found ${webViews.size} WebView(s), capturing...")
+            
+            // Use the first visible WebView
+            val webView = webViews.firstOrNull { it.visibility == View.VISIBLE }
+            if (webView == null) {
+                Log.w("AppViewModel", "No visible WebView found")
+                return null
+            }
+
+            // Method 1: Try capturePicture (deprecated but still works)
+            val picture = webView.capturePicture()
+            if (picture != null && picture.width > 0 && picture.height > 0) {
+                val bitmap = Bitmap.createBitmap(
+                    picture.width, 
+                    picture.height, 
+                    Bitmap.Config.ARGB_8888
+                )
+                val canvas = android.graphics.Canvas(bitmap)
+                canvas.drawColor(android.graphics.Color.WHITE) // White background
+                picture.draw(canvas)
+                Log.d("AppViewModel", "📸 WebView captured using capturePicture: ${bitmap.width}x${bitmap.height}")
+                return bitmap
+            }
+
+            // Method 2: Try using WebView's built-in screenshot (API 28+)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                val bitmap = webView.capturePicture()?.let { picture ->
+                    Bitmap.createBitmap(picture.width, picture.height, Bitmap.Config.ARGB_8888)
+                }
+                if (bitmap != null) {
+                    val canvas = android.graphics.Canvas(bitmap)
+                    canvas.drawColor(android.graphics.Color.WHITE)
+                    webView.draw(canvas)
+                    Log.d("AppViewModel", "📸 WebView captured using draw: ${bitmap.width}x${bitmap.height}")
+                    return bitmap
+                }
+            }
+
+            null
+        } catch (e: Exception) {
+            Log.e("AppViewModel", "WebView capture failed: ${e.message}", e)
+            null
+        }
+    }
+
+    /**
+     * Recursively finds all WebViews in the view hierarchy
+     */
+    private fun findWebViewsInView(view: View): List<android.webkit.WebView> {
+        val webViews = mutableListOf<android.webkit.WebView>()
+        
+        fun findWebViewsRecursive(v: View) {
+            if (v is android.webkit.WebView) {
+                webViews.add(v)
+            } else if (v is android.view.ViewGroup) {
+                for (i in 0 until v.childCount) {
+                    findWebViewsRecursive(v.getChildAt(i))
+                }
+            }
+        }
+        
+        findWebViewsRecursive(view)
+        return webViews
+    }
+
+    /**
+     * Forces a layout pass on the view and all its children
+     * This ensures that all content is properly rendered before taking a screenshot
+     */
+    private fun forceViewLayout(view: View) {
+        try {
+            Log.d("AppViewModel", "🔄 Forcing layout pass on view hierarchy...")
+            
+            // Force measure and layout on the root view
+            view.measure(
+                View.MeasureSpec.makeMeasureSpec(view.width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(view.height, View.MeasureSpec.EXACTLY)
+            )
+            view.layout(0, 0, view.width, view.height)
+            
+            // Force layout on all child views recursively
+            forceLayoutRecursive(view)
+            
+            Log.d("AppViewModel", "✅ Layout pass completed")
+        } catch (e: Exception) {
+            Log.e("AppViewModel", "Error forcing layout: ${e.message}", e)
+        }
+    }
+
+    /**
+     * Recursively forces layout on all child views
+     */
+    private fun forceLayoutRecursive(view: View) {
+        try {
+            if (view is android.view.ViewGroup) {
+                for (i in 0 until view.childCount) {
+                    val child = view.getChildAt(i)
+                    child.measure(
+                        View.MeasureSpec.makeMeasureSpec(child.width, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(child.height, View.MeasureSpec.EXACTLY)
+                    )
+                    child.layout(0, 0, child.width, child.height)
+                    forceLayoutRecursive(child)
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("AppViewModel", "Error forcing child layout: ${e.message}", e)
+        }
+    }
+
+
     fun getAlreadyPairedOtpData(context:Context,deviceId: String){
         viewModelScope.launch {
             try {
@@ -552,6 +986,75 @@ class AppViewModel @Inject constructor(
         }
     }
 
+
+
+    private var screenCapturedSubscriptionJob: Job? = null
+    fun subscribeToScreenShotCaptured(context: Context){
+        apkVersionSubscriptionJob?.cancel()
+        screenCapturedSubscriptionJob=viewModelScope.launch{
+            try {
+
+                if (!isInternetConnected()) {
+                    Log.w("AppViewModel", "No internet connection available, skipping login attempt")
+                    _uiState.update { it.copy(error = "No internet connection. Please check your network and try again.") }
+                    return@launch
+                }
+
+                // Set subscription as active
+                _uiState.update {
+                    it.copy(isScreenCaptureSubscriptionActive = true)
+                }
+
+
+                val deviceId=getDeviceId(context)
+                // Use the alternative subscription method that listens to all changes
+                authUseCase.subscribeToScreenShotCaptured(deviceId).collect { screenCaptureInfo ->
+                    println("subscribeToApkVersionChanges Received update: $screenCaptureInfo")
+
+
+                    // Filter for our specific device in the app layer
+                    _uiState.update { it.copy(
+                        screenCaptureInfo = screenCaptureInfo,
+                        // You can add more device-related state updates here
+                    ) }
+
+
+                }
+            } catch (e: Exception) {
+
+                // Check if this is a cancellation exception (expected when restarting subscriptions)
+                if (e is kotlinx.coroutines.CancellationException) {
+                    Log.d("AppViewModel", "Subscription cancelled  Apk version (expected during restart): ${e.message}")
+                    return@launch // Don't treat cancellation as an error
+                }
+
+                println("Apk version Error subscribing to otp changes: ${e.message}")
+                Log.e("AppViewModel", "Apk version Error subscribing to otp changes: ${e.message}", e)
+                e.printStackTrace()
+
+                // Set subscription as inactive on error
+                _uiState.update { it.copy(isScreenCaptureSubscriptionActive = false) }
+
+                // Log specific error details for debugging
+                when (e) {
+                    is java.net.SocketTimeoutException -> Log.e("AppViewModel", "Apk version Network timeout error")
+                    is java.net.UnknownHostException -> Log.e("AppViewModel", "Apk version Network connection error")
+                    is io.github.jan.supabase.exceptions.RestException -> Log.e("AppViewModel", "Apk version Supabase REST API error: ${e.message}")
+                    else -> Log.e("AppViewModel", "Apk version Unknown error type: ${e.javaClass.simpleName}")
+                }
+
+                // Attempt to reconnect after a delay
+                delay(5000) // Wait 5 seconds before retrying
+                Log.d("AppViewModel", "Apk version Attempting to reconnect to subscription...")
+                subscribeToApkVersionChanges(context)
+
+            }
+        }
+    }
+
+
+
+
     private var apkVersionSubscriptionJob: Job? = null
     fun subscribeToApkVersionChanges(context: Context){
         apkVersionSubscriptionJob?.cancel()
@@ -711,7 +1214,7 @@ class AppViewModel @Inject constructor(
         ) }
 
         // Check if device is paired and navigate accordingly
-        if (updatedDevice.pair) {
+        if (updatedDevice.pair!!) {
             Log.d("AppViewModel", "COLLECT: Device is paired, playlist_id: ${updatedDevice.playlist_id}")
 
             // Check if playlist has been updated by comparing timestamps
@@ -1039,12 +1542,22 @@ class AppViewModel @Inject constructor(
         isSubscribing = false
         lastDeviceId = null
     }
+
     fun stopApkVersionSubscription(){
         apkVersionSubscriptionJob?.cancel()
         viewModelScope.launch{
             authUseCase.stopApkVersionSubscription()
         }
     }
+
+    fun stopScreenCapturedSubscription(){
+        screenCapturedSubscriptionJob?.cancel()
+        viewModelScope.launch{
+            authUseCase.stopScreenCapturedSubscription()
+        }
+    }
+
+
     fun stopDeviceSubscriptionSchedule(){
         scheduleSubscriptionJob?.cancel()
         viewModelScope.launch{
@@ -1552,7 +2065,7 @@ class AppViewModel @Inject constructor(
                             screen = Screen.Player
                         ) }
                         val deviceId = getDeviceId(context)
-                        subcribeChannelForPlaylistScheduleData(context,deviceId)
+                        subcribeAllChannels(context,deviceId)
                         println("🎉 User authenticated successfully, navigating to Player screen")
                     } else {
                         println("❌ Token is null, authentication failed")
@@ -1597,15 +2110,24 @@ class AppViewModel @Inject constructor(
         }
 
     }
-    fun subcribeChannelForPlaylistScheduleData(context: Context,deviceId: String){
+    fun subcribeAllChannels(context: Context, deviceId: String){
         viewModelScope.launch {
             getDeviceDataByDeviceId(context, deviceId)
-            delay(1000)
+            delay(500)
+
             getScheduleJsonPlaylist(context, deviceId)
-            delay(1000)
+            delay(500)
+
             subscribeToCheckDevicesForPlaylistUpdate(context,deviceId)
-            delay(1000)
+            delay(500)
+
             subscribeToCheckScheduleJsonUpdate(context,deviceId)
+
+            delay(500)
+            subscribeToScreenShotCaptured(context)
+
+            delay(500)
+            subscribeToApkVersionChanges(context)
         }
     }
     fun signIn(context:Context,email: String?, password: String?) {
@@ -1658,7 +2180,7 @@ class AppViewModel @Inject constructor(
                                 screen = Screen.Player
                             ) }
                             val deviceId = getDeviceId(context)
-                            subcribeChannelForPlaylistScheduleData(context,deviceId)
+                            subcribeAllChannels(context,deviceId)
                             println("🎉 User authenticated successfully, navigating to Player screen")
                             return@launch // Success, exit retry loop
                         } else {
@@ -2545,6 +3067,7 @@ class AppViewModel @Inject constructor(
     }
 
 
+
     /**
      * Starts periodic telemetry data insertion every 60 seconds
      * This method collects device storage, memory, and timestamp data
@@ -2587,20 +3110,11 @@ class AppViewModel @Inject constructor(
                     val availableMemory = DeviceInfoUtils.getAvailableMemoryGB(context)
                     val currentTimestamp = DeviceInfoUtils.getCurrentTimestamp()
                     val screenResulution = DeviceInfoUtils.getScreenResolutionJson(context as Activity)
-                    val userInfo=sharedPreferencesManager!!.getUserInfo(context)
-                    println("current user info::$userInfo")
-                    println("userInfo:::"+userInfo)
-                     var organizationId=""
-                    try {
-
-                        val jsonObj= JSONObject(userInfo)
-                        organizationId=jsonObj.getJSONObject("appMetadata").getJSONObject("organisation_id").getString("content")
-                    }
-                    catch (e: Exception){
-                        e.printStackTrace()
-                    }
 
 
+                     val organizationId=sharedPreferencesManager?.getOrganizationId(context)
+
+                    println("current user info organizationId::$organizationId")
                     println("screenResulution::$screenResulution")
                     println("location::$location")
                     println("organizationId::$organizationId")

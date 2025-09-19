@@ -9,6 +9,7 @@ import com.mob.xtravu2.data.model.GenerateDeviceOtp
 import com.mob.xtravu2.data.model.Otp
 import com.mob.xtravu2.data.model.PlaylistData
 import com.mob.xtravu2.data.model.ScheduleJsonConfig
+import com.mob.xtravu2.data.model.ScreenCaptureInfo
 import com.mob.xtravu2.data.model.UpdateInfo
 import io.github.jan.supabase.gotrue.providers.builtin.Email
 import io.github.jan.supabase.gotrue.user.UserInfo
@@ -39,11 +40,11 @@ class SupabaseRepository @Inject constructor(
 {
     private var deviceChannel: RealtimeChannel? = null
 
-
     private var deviceChannelForApkVersion: RealtimeChannel? = null
 
     private var deviceChannelForSchedule: RealtimeChannel? = null
 
+    private var deviceScreenCaputreChannel: RealtimeChannel? = null
 
 
     suspend fun ensureValidSession(): Boolean {
@@ -319,13 +320,66 @@ class SupabaseRepository @Inject constructor(
 
     // Storage methods
     suspend fun uploadFile(bucket: String, path: String, data: ByteArray): Result<String> {
-        return try {
-            supabaseConfig.storage
-                .from(bucket)
-                .upload(path, data)
-            Result.success(path)
-        } catch (e: Exception) {
-            Result.failure(e)
+        return uploadFileWithRetry(bucket, path, data, maxRetries = 3)
+    }
+    
+    private suspend fun uploadFileWithRetry(
+        bucket: String, 
+        path: String, 
+        data: ByteArray, 
+        maxRetries: Int = 3
+    ): Result<String> {
+        var lastException: Exception? = null
+        
+        repeat(maxRetries) { attempt ->
+            try {
+                Log.d("SupabaseRepository", "Uploading file attempt ${attempt + 1}/$maxRetries: $path (${data.size} bytes)")
+                
+                supabaseConfig.storage
+                    .from(bucket)
+                    .upload(path, data)
+                
+                Log.d("SupabaseRepository", "File uploaded successfully: $path")
+                return Result.success(path)
+                
+            } catch (e: Exception) {
+                lastException = e
+                Log.w("SupabaseRepository", "Upload attempt ${attempt + 1} failed: ${e.message}")
+                
+                // Check if this is a retryable error
+                if (isRetryableError(e) && attempt < maxRetries - 1) {
+                    val delayMs = (1000 * (attempt + 1)).toLong() // Exponential backoff: 1s, 2s, 3s
+                    Log.d("SupabaseRepository", "Retryable error detected, waiting ${delayMs}ms before retry...")
+                    kotlinx.coroutines.delay(delayMs)
+                } else if (!isRetryableError(e)) {
+                    // If it's not a retryable error, fail immediately
+                    Log.e("SupabaseRepository", "Non-retryable error detected: ${e.message}")
+                    return Result.failure(e)
+                }
+            }
+        }
+        
+        Log.e("SupabaseRepository", "All upload attempts failed for: $path")
+        return Result.failure(lastException ?: Exception("Upload failed after $maxRetries attempts"))
+    }
+    
+    /**
+     * Determines if an error is retryable
+     */
+    private fun isRetryableError(exception: Exception): Boolean {
+        return when (exception) {
+            is java.net.SocketTimeoutException -> true
+            is java.net.UnknownHostException -> true
+            is java.net.ConnectException -> true
+            is java.io.IOException -> true
+            is io.github.jan.supabase.exceptions.HttpRequestException -> {
+                // Check if it's a server error (5xx) or specific client errors that might be temporary
+                val message = exception.message ?: ""
+                message.contains("timeout", ignoreCase = true) || 
+                message.contains("connection", ignoreCase = true) ||
+                message.contains("5", ignoreCase = true) // 5xx server errors
+            }
+            else -> false
         }
     }
 
@@ -469,10 +523,6 @@ class SupabaseRepository @Inject constructor(
                     println("by  Apk version version name::"+udateInfoData.version_name)
                     println("udateInfoData::$udateInfoData")
 
-                    val deviceEmail=record["device_email"]
-                    println("deviceEmaildeviceEmail::$deviceEmail")
-
-
                     Log.d("SupabaseRepository", "Created Otp object: $udateInfoData")
                     udateInfoData
                 }
@@ -489,6 +539,87 @@ class SupabaseRepository @Inject constructor(
         }
     }
 
+
+    suspend fun subscribeToScreenShotCaptured(deviceId: String): Flow<ScreenCaptureInfo> {
+        Log.d("SupabaseRepository", "Starting subscription to ScreenShot changes for deviceId: $deviceId")
+
+        try {
+            // Connect first
+            supabaseConfig.realtime.connect()
+            Log.d("SupabaseRepository", "Realtime connection for ScreenShot established")
+
+            // Remove previous channel if exists
+            deviceScreenCaputreChannel?.let {
+                it.unsubscribe()
+                supabaseConfig.realtime.removeChannel(it)
+            }
+
+            val channel: RealtimeChannel = supabaseConfig.realtime.channel("realtime:public:device_screenshot")
+            deviceScreenCaputreChannel = channel
+
+            Log.d("SupabaseRepository", "Channel created: realtime:public:device_screenshot")
+
+            // Create flow for changes
+            val flow = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
+                table = "device_screenshot"
+                filter = "device_id=eq.$deviceId"
+            }
+                .filter { action ->
+                    Log.d("SupabaseRepository", "ScreenCaputre Received action: $action")
+                    action is PostgresAction.Insert || action is PostgresAction.Update
+                }
+                .map { action ->
+                    Log.d("SupabaseRepository", "ScreenCaputre Processing action: $action")
+                    val record = when (action) {
+                        is PostgresAction.Insert -> {
+                            Log.d("SupabaseRepository", "ScreenCaputre Insert action record: ${action.record}")
+                            action.record
+                        }
+                        is PostgresAction.Update -> {
+                            Log.d("SupabaseRepository", "ScreenCaputre Update action record: ${action.record}")
+                            action.record
+                        }
+                        else -> {
+                            Log.d("SupabaseRepository", "ScreenCaputre Unknown action type: ${action.javaClass.simpleName}")
+                            emptyMap()
+                        }
+                    }
+
+                    Log.d("SupabaseRepository", "ScreenCaputre Raw record data: $record")
+
+                    // Check if record is empty
+                    if (record.isEmpty()) {
+                        Log.w("SupabaseRepository", "ScreenCaputre Empty record received from Supabase")
+                    }
+
+                    val gson = Gson()
+                    // val json = gson.toJson(record)
+                    val udateInfoData: ScreenCaptureInfo = gson.fromJson("$record", ScreenCaptureInfo::class.java)
+                    println("by  ScreenCaputre action name::"+udateInfoData.action)
+                    println("ScreenCaputre::$udateInfoData")
+
+                    Log.d("SupabaseRepository", "ScreenCaputre object: $udateInfoData")
+                    udateInfoData
+                }
+
+            // Must subscribe AFTER setting flow
+            channel.subscribe(blockUntilSubscribed = true)
+            Log.d("SupabaseRepository", "ScreenCaputre Channel subscribed successfully")
+
+            return flow
+
+        } catch (e: Exception) {
+            Log.e("SupabaseRepository", "Error in ScreenCaputre: ${e.message}", e)
+            throw e
+        }
+    }
+    suspend fun stopScreenCapturedSubscription() {
+        deviceScreenCaputreChannel?.let {
+            it.unsubscribe()
+            supabaseConfig.realtime.removeChannel(it)
+            deviceScreenCaputreChannel = null
+        }
+    }
     suspend fun stopAPKVersionSubscription() {
         deviceChannelForApkVersion?.let {
             it.unsubscribe()

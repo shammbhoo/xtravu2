@@ -12,5 +12,5 @@ data class DeviceTelemetry(
     val storage: Double,
     val location: JsonObject?=null,
     val screen_resolution: JsonObject?=null,
-    val organisation_id: String,
+    val organisation_id: String?=null,
 )

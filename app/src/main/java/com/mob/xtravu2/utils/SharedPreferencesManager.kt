@@ -9,6 +9,7 @@ import io.github.jan.supabase.gotrue.user.UserInfo
 import javax.inject.Inject
 import javax.inject.Singleton
 import androidx.core.content.edit
+import org.json.JSONObject
 
 @Singleton
 class SharedPreferencesManager @Inject constructor() {
@@ -84,6 +85,25 @@ class SharedPreferencesManager @Inject constructor() {
         prefs.edit {
             putString(KEY_USER_INFO, userInfo)
         }
+    }
+
+    fun getOrganizationId(context: Context): String?{
+        if (context == null) return null
+        val prefs=getSharedPreferences(context)
+        val userInfo=prefs.getString(KEY_USER_INFO,null)
+        if (userInfo!=null){
+            try {
+                val jsonObj= JSONObject(userInfo)
+                val organizationId=jsonObj.getJSONObject("appMetadata").getJSONObject("organisation_id").getString("content")
+                return organizationId
+            }
+            catch (e: Exception){
+                e.printStackTrace()
+                return null
+            }
+        }
+        return null
+
     }
 
     fun getUserInfo(context: Context?): String?{

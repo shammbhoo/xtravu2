@@ -56,6 +56,7 @@ class SupabaseConfig @Inject constructor() {
 
                 // Use OkHttp engine with WebSocket support and better Android compatibility
                 httpEngine = OkHttp.create {
+                    // Add logging interceptor for debugging
                     addInterceptor { chain ->
                         val request = chain.request()
                         Log.d("HTTP-REQ", "Headers: ${request.headers}")

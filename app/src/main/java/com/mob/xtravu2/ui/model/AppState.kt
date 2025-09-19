@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import com.mob.xtravu2.data.model.PlayerContainer
 import com.mob.xtravu2.data.model.PlaylistConfig
 import com.mob.xtravu2.data.model.ScheduleJsonConfig
+import com.mob.xtravu2.data.model.ScreenCaptureInfo
 import com.mob.xtravu2.data.model.UpdateInfo
 import com.mob.xtravu2.utils.FileDownloadManager
 
@@ -36,9 +37,15 @@ data class AppState(
     val isOtpSubscriptionActive: Boolean = false,
     val isApkVersionSubscriptionActive: Boolean = false,
     val isConnected: Boolean=false,
-    val updateInfo: UpdateInfo?=null
+    val updateInfo: UpdateInfo?=null,
+    val screenCaptureInfo: ScreenCaptureInfo?=null,
+    val isScreenCaptureSubscriptionActive: Boolean = false,
 
 )
+enum class ScreenCapture{
+    Capture,
+    Captured
+}
 
 enum class Screen {
     Splash, OnBoarding, Player, Settings
@@ -60,4 +67,5 @@ object Constants {
     const val DEVICE_ID="device_id"
     const val EMAIL = "email"
     const val PASSWORD ="password"
+    const val bucketDeviceScreenshots="devicescreenshots"
 }

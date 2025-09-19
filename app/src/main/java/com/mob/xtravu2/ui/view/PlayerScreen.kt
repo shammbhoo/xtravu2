@@ -23,15 +23,14 @@ package com.mob.xtravu2.ui.view
  */
 
 import android.Manifest
+import android.graphics.Bitmap
 import android.util.Log
 import android.view.WindowManager
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -46,12 +45,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -73,15 +69,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.mob.xtravu2.ui.model.Constants
+import com.mob.xtravu2.ui.model.ScreenCapture
 import com.mob.xtravu2.ui.viewmodel.AppViewModel
 import com.mob.xtravu2.utils.DeviceInfoUtils.toGsonObject
 import com.mob.xtravu2.utils.FileDownloadManager
 import com.mob.xtravu2.utils.ImmersiveModeUtils
 import com.mob.xtravu2.utils.LocationHelper
-import com.mob.xtravu2.utils.NetworkMonitor
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -119,7 +116,7 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
     var settingsButtonTimeoutJob by remember { mutableStateOf<Job?>(null) }
     var shouldAutoClickSettings by remember { mutableStateOf(false) }
 
-
+    val view = LocalView.current
 
 
 
@@ -230,7 +227,7 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
             }
         }
     }
-    
+
 
     var locationJson by remember { mutableStateOf<JSONObject?>(null) }
     var shouldStartTelemetryWithoutLocation by remember { mutableStateOf(false) }
@@ -380,6 +377,15 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
         }
     }
 
+    LaunchedEffect(state.isAuthenticated) {
+        if (state.isAuthenticated){
+            val deviceId=viewModel.getDeviceId(context)
+            viewModel.subcribeAllChannels(context,deviceId)
+        }
+
+    }
+
+
 
     DisposableEffect(Unit) {
         onDispose {
@@ -396,6 +402,12 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
         }
     }
 
+    DisposableEffect(Unit) {
+        onDispose {
+            Log.d("PlaylistModeScreen", "Stopping ScreenCaptured  subscription on dispose")
+            viewModel.stopScreenCapturedSubscription()
+        }
+    }
 
     // Debug: Log download state changes
     LaunchedEffect(state.isDownloading, state.downloadCompleted, state.downloadProgress) {
@@ -420,82 +432,25 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
             // This will cause the UI to recompose and show the MultiPlayerContainer
         }
     }
+    LaunchedEffect(state.screenCaptureInfo,state.isAuthenticated) {
+        if (state.screenCaptureInfo!==null && state.isAuthenticated){
+            if (state.screenCaptureInfo?.action== ScreenCapture.Capture.toString()){
+                // Take screenshot
+                val organizationID=viewModel.getOrganizationId(context)
+                val deviceId=viewModel.getDeviceId(context)
+                viewModel.uploadScreenShotFile(organizationID,deviceId, Constants.bucketDeviceScreenshots,view)
+            }
+        }
+    }
+
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
-    ) {
-        
-        // Connectivity status indicator (for debugging)
-    /*    Box(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(top = 16.dp, start = 16.dp)
-                .zIndex(1000f)
-        ) {
-            Column {
-                Text(
-                    text = if (isConnected) "🟢 Connected" else "🔴 Disconnected",
-                    color = if (isConnected) Color.Green else Color.Red,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier
-                        .background(
-                            Color.Black.copy(alpha = 0.7f),
-                            shape = RoundedCornerShape(4.dp)
-                        )
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-                
-                // Test button for status check
-            *//*    Column(
-               verticalArrangement = Arrangement.spacedBy(4.dp)
-                )
-                {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Button(
-                            onClick = { 
-                                Log.d("PlaylistModeScreen", "Status check button clicked")
-                                viewModel.checkSubscriptionStatus(deviceId)
-                            },
-                            modifier = Modifier
-                                .padding(top = 4.dp)
-                                .size(height = 32.dp, width = 60.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color.Green.copy(alpha = 0.8f),
-                                contentColor = Color.White
-                            )
-                        ) {
-                            Text(
-                                text = "Status",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                    }
-                    
-                    Button(
-                        onClick = { 
-                            Log.d("PlaylistModeScreen", "Force restart subscriptions button clicked")
-                            viewModel.forceRestartSubscriptions(context)
-                        },
-                        modifier = Modifier
-                            .padding(top = 4.dp)
-                            .size(height = 32.dp, width = 120.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color.Red.copy(alpha = 0.8f),
-                            contentColor = Color.White
-                        )
-                    ) {
-                        Text(
-                            text = "Restart Subs",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                }*//*
-            }
-        }*/
-        
+            .background(Color.Black))
+    {
+
+
         // Settings button at top-right corner
         if (showSettingsButton) {
             Log.d("PlaylistModeScreen", "Rendering settings button - showSettingsButton: $showSettingsButton")

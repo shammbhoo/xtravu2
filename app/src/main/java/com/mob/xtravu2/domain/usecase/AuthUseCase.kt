@@ -6,6 +6,7 @@ import com.mob.xtravu2.data.model.GenerateDeviceOtp
 import com.mob.xtravu2.data.model.Otp
 import com.mob.xtravu2.data.model.PlaylistData
 import com.mob.xtravu2.data.model.ScheduleJsonConfig
+import com.mob.xtravu2.data.model.ScreenCaptureInfo
 import com.mob.xtravu2.data.model.UpdateInfo
 import com.mob.xtravu2.data.repository.SupabaseRepository
 import io.github.jan.supabase.gotrue.user.UserInfo
@@ -33,12 +34,21 @@ class AuthUseCase @Inject constructor(
     suspend fun generateToOtp(deviceId: String) : String?{
         return supabaseRepository.generateToOtp(deviceId)
     }
+
+    suspend fun uploadFile(bucket: String, path: String, data: ByteArray) : Result<String?>{
+        return supabaseRepository.uploadFile(bucket,path,data)
+    }
+
+
     suspend fun getOtpData(deviceId: String) : Result<Otp?>{
         return supabaseRepository.getOtpData(deviceId)
     }
 
     suspend fun subscribeToDeviceChanges(deviceId: String): Flow<Otp>{
         return supabaseRepository.subscribeToDeviceChanges(deviceId)
+    }
+    suspend fun subscribeToScreenShotCaptured(deviceId: String) : Flow<ScreenCaptureInfo>{
+        return supabaseRepository.subscribeToScreenShotCaptured(deviceId)
     }
     suspend fun subscribeToApkVersionChanges() : Flow<UpdateInfo>{
         return supabaseRepository.subscribeToApkVersionChanges()
@@ -74,6 +84,9 @@ class AuthUseCase @Inject constructor(
     }
     suspend fun stopApkVersionSubscription() {
         supabaseRepository.stopAPKVersionSubscription()
+    }
+    suspend fun stopScreenCapturedSubscription() {
+        supabaseRepository.stopScreenCapturedSubscription()
     }
     suspend fun subscribeToCheckScheduleJsonUpdate(deviceId: String) : Flow<SupabaseRepository.ScheduleChange?>{
         return supabaseRepository.subscribeToCheckScheduleJsonUpdated(deviceId)
