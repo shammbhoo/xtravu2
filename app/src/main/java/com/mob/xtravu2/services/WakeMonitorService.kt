@@ -109,7 +109,12 @@ class WakeMonitorService : Service() {
             addAction(Intent.ACTION_CLOSE_SYSTEM_DIALOGS)
             addAction(Intent.ACTION_SCREEN_OFF)
         }
-        registerReceiver(wakeReceiver, filter)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(wakeReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(wakeReceiver, filter)
+        }
         Log.d(TAG, "Receiver registered.")
 
     }

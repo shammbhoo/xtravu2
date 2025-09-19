@@ -42,3 +42,4 @@ sealed class DownloadProgress {
     data class Completed(val filePath: String) : DownloadProgress()
     data class Error(val message: String) : DownloadProgress()
 }
+

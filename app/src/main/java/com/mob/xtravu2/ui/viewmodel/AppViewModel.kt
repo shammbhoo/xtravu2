@@ -15,6 +15,7 @@ import com.mob.xtravu2.data.model.PlaylistConfig
 import com.mob.xtravu2.data.model.PlaylistItem
 import com.mob.xtravu2.data.model.ScheduleJsonConfig
 import com.mob.xtravu2.data.model.ServerPlaylistConfig
+import com.mob.xtravu2.data.model.UpdateInfo
 import com.mob.xtravu2.data.repository.SupabaseRepository
 import com.mob.xtravu2.domain.usecase.AuthUseCase
 import com.mob.xtravu2.ui.model.AppState
@@ -134,57 +135,8 @@ class AppViewModel @Inject constructor(
         retryNetworkOperations(context)
     }
     
-    /**
-     * Check subscription status and health
-     */
-    fun checkSubscriptionStatus(deviceId: String) {
-        Log.d("AppViewModel", "📊 Subscription Status Check:")
-        Log.d("AppViewModel", "  - isSubscribing: $isSubscribing")
-        Log.d("AppViewModel", "  - lastDeviceId: $lastDeviceId")
-        Log.d("AppViewModel", "  - current deviceId: $deviceId")
-        Log.d("AppViewModel", "  - isPlaylistSubscriptionActive: ${_uiState.value.isPlaylistSubscriptionActive}")
-        Log.d("AppViewModel", "  - isScheduleSubscriptionActive: ${_uiState.value.isScheduleSubscriptionActive}")
-        Log.d("AppViewModel", "  - isConnected: ${isInternetConnected()}")
-       // Log.d("AppViewModel", "  - ensureValidSession: ${authUseCase.ensureValidSession()}")
-    }
-    
-    /**
-     * Force restart subscriptions (for testing)
-     */
-    fun forceRestartSubscriptions(context: Context) {
-        viewModelScope.launch {
-            try {
-                Log.d("AppViewModel", "🔧 Force restarting subscriptions...")
-                
-                val deviceId = getDeviceId(context)
-                if (deviceId.isEmpty()) {
-                    Log.w("AppViewModel", "⚠️ Device ID is empty, cannot restart subscriptions")
-                    return@launch
-                }
-                
-                // Stop existing subscriptions
-                Log.d("AppViewModel", "🔧 Stopping existing subscriptions...")
-                stopDeviceSubscription()
-                stopDeviceSubscriptionSchedule()
-                
-                // Wait for cleanup
-                delay(1000)
-                
-                // Reset subscription state
-                isSubscribing = false
-                lastDeviceId = null
-                
-                // Start subscriptions
-                Log.d("AppViewModel", "🔧 Starting fresh subscriptions...")
-                subscribeToCheckDevicesForPlaylistUpdate(context, deviceId)
-                subscribeToCheckScheduleJsonUpdate(context, deviceId)
-                
-                Log.d("AppViewModel", "✅ Force restart completed")
-            } catch (e: Exception) {
-                Log.e("AppViewModel", "❌ Error force restarting subscriptions: ${e.message}", e)
-            }
-        }
-    }
+
+
     
     /**
      * Retry all network operations when connectivity is restored
@@ -226,19 +178,12 @@ class AppViewModel @Inject constructor(
 
                         // Retry playlist operations first
                         Log.d("AppViewModel", "🔄 Retrying playlist operations...")
-                        getPlaylistData(context, deviceId)
+                        getDeviceDataByDeviceId(context, deviceId)
                         getScheduleJsonPlaylist(context, deviceId)
 
                         // Small delay before starting subscriptions
                         delay(500)
-
-                        // Retry device subscription
-                        Log.d("AppViewModel", "🔄 Retrying device subscription...")
-                        subscribeToCheckDevicesForPlaylistUpdate(context, deviceId)
-
-                        // Retry schedule subscription
-                        Log.d("AppViewModel", "🔄 Retrying schedule subscription...")
-                        subscribeToCheckScheduleJsonUpdate(context, deviceId)
+                        subcribeChannelForPlaylistScheduleData(context,deviceId)
 
                         // Start periodic login check
                         Log.d("AppViewModel", "🔄 Starting periodic login check...")
@@ -356,7 +301,6 @@ class AppViewModel @Inject constructor(
                                 // Additional validation
                                 if (cleanedEmail.isNotEmpty() && cleanedPassword.isNotEmpty() &&
                                     android.util.Patterns.EMAIL_ADDRESS.matcher(cleanedEmail).matches()) {
-
                                     _uiState.update { it.copy(
                                         isOtpSubscriptionActive = false,
                                         isPlaylistSubscriptionActive = false,
@@ -750,7 +694,90 @@ class AppViewModel @Inject constructor(
     }
 
 
+    fun parseUpdateDeviceIngfo(context:Context,updatedDevice: Devices){
+        println("Received Device update: $updatedDevice")
+        Log.d("AppViewModel", "COLLECT: Received playlist update: $updatedDevice")
 
+        // Validate the received device data
+        if (updatedDevice == null) {
+            Log.w("AppViewModel", "COLLECT: Received null device data, skipping")
+            return
+        }
+
+        // Update UI state with device information
+        _uiState.update { it.copy(
+            playlistId = updatedDevice.playlist_id?.toString() ?: "",
+            playlist_update_timestamp = updatedDevice.playlist_update_timestamp?.toString() ?: ""
+        ) }
+
+        // Check if device is paired and navigate accordingly
+        if (updatedDevice.pair) {
+            Log.d("AppViewModel", "COLLECT: Device is paired, playlist_id: ${updatedDevice.playlist_id}")
+
+            // Check if playlist has been updated by comparing timestamps
+            val newTimestamp = updatedDevice.playlist_update_timestamp?.toString() ?: ""
+            val storedTimestamp = sharedPreferencesManager?.getStringData(context, "playlist_update_timestamp") ?: ""
+
+            Log.d("AppViewModel", "🕐 Timestamp comparison - New: '$newTimestamp', Stored: '$storedTimestamp'")
+
+            if (newTimestamp.isNotEmpty() && newTimestamp != storedTimestamp) {
+                Log.d("AppViewModel", "🔄 Playlist timestamp changed, getting new playlist data")
+
+                // Save the new timestamp
+                sharedPreferencesManager?.saveStringData(context, "playlist_update_timestamp", newTimestamp)
+
+                // Get new playlist data
+                updatedDevice.playlist_id?.let { playlistId ->
+                    if (playlistId.isNotEmpty()) {
+                        Log.d("AppViewModel", "COLLECT: Getting playlist data for: $playlistId")
+                        getPlaylistData(context, playlistId)
+
+                    }
+                    else {
+                        clearDownloadedData(context)
+                        Log.w("AppViewModel", "COLLECT: playlist_id is empty")
+                    }
+                } ?: run {
+                    clearDownloadedData(context)
+                    Log.w("AppViewModel", "COLLECT: playlist_id is null")
+                }
+            }
+            else if (newTimestamp.isNotEmpty() && newTimestamp == storedTimestamp) {
+                Log.d("AppViewModel", "⏭️ Playlist timestamp unchanged, skipping playlist fetch")
+            } else {
+                Log.w("AppViewModel", "⚠️ Invalid timestamp data - New: '$newTimestamp'")
+            }
+
+            // Check if there's any schedule content available when no playlist content
+            checkForScheduleContentWhenNoPlaylist(context, updatedDevice)
+        }
+        else {
+            // Device is unpaired, clear all data and show no content state
+            Log.d("AppViewModel", "COLLECT: Device is not paired, clearing all data")
+
+            clearDownloadedData(context)
+            // Always clear schedule data when device is unpaired
+            clearDownloadedScheduleData(context)
+            sharedPreferencesManager!!.clearAllData(context)
+
+            // Update UI state to show no content
+            _uiState.update { it.copy(
+                isPlaylistMode = false,
+                playerContainers = emptyList(),
+                playlistConfig = null,
+                playlistScheduleJsonConfig = null,
+                playlistId = "",
+                playlist_update_timestamp = "",
+                downloadCompleted = false,
+                isDownloading = false,
+                downloadProgress = null,
+                isAuthenticated = false,
+                screen = Screen.OnBoarding,//If failed then got onboard screen
+            ) }
+
+            Log.d("AppViewModel", "COLLECT: Switched to single player mode with no content after device unpaired")
+        }
+    }
     fun subscribeToCheckDevicesForPlaylistUpdate(context: Context, deviceId: String) {
         // Prevent duplicate subscriptions
         if (isSubscribing && lastDeviceId == deviceId) {
@@ -772,29 +799,7 @@ class AppViewModel @Inject constructor(
                     isSubscribing = false
                     return@launch
                 }
-                // Ensure valid session before subscribing
-                if (!authUseCase.ensureValidSession()){
-                    Log.w("AppViewModel", "Session invalid, attempting to refresh...")
-                    val email = sharedPreferencesManager?.getStringData(context, EMAIL)
-                    val password = sharedPreferencesManager?.getStringData(context, PASSWORD)
-                    if (!email.isNullOrBlank() && !password.isNullOrBlank()) {
-                        getRefreshAccessToke(context, email, password)
-                        // Wait for token refresh
-                        delay(1000)
-                        // Check again after refresh
-                        if (!authUseCase.ensureValidSession()) {
-                            Log.e("AppViewModel", "Session refresh failed, cannot subscribe")
-                            _uiState.update { it.copy(error = "Session refresh failed. Please sign in again.") }
-                            isSubscribing = false
-                            return@launch
-                        }
-                    } else {
-                        Log.e("AppViewModel", "No stored credentials found for refresh")
-                        _uiState.update { it.copy(error = "No stored credentials found. Please sign in again.") }
-                        isSubscribing = false
-                        return@launch
-                    }
-                }
+
                 
                 // Set subscription as active
                 _uiState.update { it.copy(isPlaylistSubscriptionActive = true) }
@@ -802,88 +807,7 @@ class AppViewModel @Inject constructor(
                 // Use the subscription method that listens to device changes
                 Log.d("AppViewModel", "About to collect from subscription flow...")
                 authUseCase.subscribeToCheckDevicesForPlaylistUpdate(deviceId).collect { updatedDevice ->
-                    println("Received playlist update: $updatedDevice")
-                    Log.d("AppViewModel", "COLLECT: Received playlist update: $updatedDevice")
-                    
-                    // Validate the received device data
-                    if (updatedDevice == null) {
-                        Log.w("AppViewModel", "COLLECT: Received null device data, skipping")
-                        return@collect
-                    }
-
-                    // Update UI state with device information
-                    _uiState.update { it.copy(
-                        playlistId = updatedDevice.playlist_id?.toString() ?: "",
-                        playlist_update_timestamp = updatedDevice.playlist_update_timestamp?.toString() ?: ""
-                    ) }
-
-                    // Check if device is paired and navigate accordingly
-                    if (updatedDevice.pair) {
-                        Log.d("AppViewModel", "COLLECT: Device is paired, playlist_id: ${updatedDevice.playlist_id}")
-
-                        // Check if playlist has been updated by comparing timestamps
-                        val newTimestamp = updatedDevice.playlist_update_timestamp?.toString() ?: ""
-                        val storedTimestamp = sharedPreferencesManager?.getStringData(context, "playlist_update_timestamp") ?: ""
-
-                        Log.d("AppViewModel", "🕐 Timestamp comparison - New: '$newTimestamp', Stored: '$storedTimestamp'")
-
-                        if (newTimestamp.isNotEmpty() && newTimestamp != storedTimestamp) {
-                            Log.d("AppViewModel", "🔄 Playlist timestamp changed, getting new playlist data")
-
-                            // Save the new timestamp
-                            sharedPreferencesManager?.saveStringData(context, "playlist_update_timestamp", newTimestamp)
-
-                            // Get new playlist data
-                            updatedDevice.playlist_id?.let { playlistId ->
-                                if (playlistId.isNotEmpty()) {
-                                    Log.d("AppViewModel", "COLLECT: Getting playlist data for: $playlistId")
-                                    getPlaylistData(context, playlistId)
-
-                                }
-                                else {
-                                    clearDownloadedData(context)
-                                    Log.w("AppViewModel", "COLLECT: playlist_id is empty")
-                                }
-                            } ?: run {
-                                clearDownloadedData(context)
-                                Log.w("AppViewModel", "COLLECT: playlist_id is null")
-                            }
-                        }
-                        else if (newTimestamp.isNotEmpty() && newTimestamp == storedTimestamp) {
-                            Log.d("AppViewModel", "⏭️ Playlist timestamp unchanged, skipping playlist fetch")
-                        } else {
-                            Log.w("AppViewModel", "⚠️ Invalid timestamp data - New: '$newTimestamp'")
-                        }
-                        
-                        // Check if there's any schedule content available when no playlist content
-                        checkForScheduleContentWhenNoPlaylist(context, updatedDevice)
-                    }
-                    else {
-                        // Device is unpaired, clear all data and show no content state
-                        Log.d("AppViewModel", "COLLECT: Device is not paired, clearing all data")
-
-                        clearDownloadedData(context)
-                        // Always clear schedule data when device is unpaired
-                        clearDownloadedScheduleData(context)
-                        sharedPreferencesManager!!.clearAllData(context)
-                        
-                        // Update UI state to show no content
-                        _uiState.update { it.copy(
-                            isPlaylistMode = false,
-                            playerContainers = emptyList(),
-                            playlistConfig = null,
-                            playlistScheduleJsonConfig = null,
-                            playlistId = "",
-                            playlist_update_timestamp = "",
-                            downloadCompleted = false,
-                            isDownloading = false,
-                            downloadProgress = null,
-                            isAuthenticated = false,
-                            screen = Screen.OnBoarding,//If failed then got onboard screen
-                        ) }
-                        
-                        Log.d("AppViewModel", "COLLECT: Switched to single player mode with no content after device unpaired")
-                    }
+                   parseUpdateDeviceIngfo(context,updatedDevice)
                 }
 
                 Log.d("AppViewModel", "COLLECT: Flow collection completed (this shouldn't happen unless flow ends)")
@@ -1045,30 +969,7 @@ class AppViewModel @Inject constructor(
                     _uiState.update { it.copy(error = "No internet connection. Please check your network and try again.") }
                     return@launch
                 }
-                Log.d("AppViewModel", "Getting subscribeToCheckScheduleJsonUpdate ensureValidSession: ${authUseCase.ensureValidSession()}")
 
-                // Ensure valid session before subscribing
-                if (!authUseCase.ensureValidSession()){
-                    Log.w("AppViewModel", "Session invalid for schedule subscription, attempting to refresh...")
-                    val email = sharedPreferencesManager?.getStringData(context, EMAIL)
-                    val password = sharedPreferencesManager?.getStringData(context, PASSWORD)
-                    if (!email.isNullOrBlank() && !password.isNullOrBlank()) {
-                        getRefreshAccessToke(context, email, password)
-                        // Wait for token refresh
-                        delay(1000)
-                        // Check again after refresh
-                        if (!authUseCase.ensureValidSession()) {
-                            Log.e("AppViewModel", "Session refresh failed for schedule subscription")
-                            _uiState.update { it.copy(error = "Session refresh failed. Please sign in again.") }
-                            return@launch
-                        }
-                    } else {
-                        Log.e("AppViewModel", "No stored credentials found for schedule subscription refresh")
-                        _uiState.update { it.copy(error = "No stored credentials found. Please sign in again.") }
-                        return@launch
-                    }
-                }
-                
                 // Set subscription as active
                 _uiState.update { it.copy(isScheduleSubscriptionActive = true) }
 
@@ -1203,6 +1104,40 @@ class AppViewModel @Inject constructor(
             }
         }
     }
+
+
+    fun getDeviceDataByDeviceId(context: Context,deviceId: String) {
+        viewModelScope.launch {
+            try {
+                Log.d("AppViewModel", "Getting DeviceData data for ID: $deviceId")
+                Log.d("AppViewModel", "Getting DeviceData ensureValidSession: ${authUseCase.ensureValidSession()}")
+
+
+                val result = authUseCase.getDeviceById(deviceId)
+
+                result.fold(
+                    onSuccess = { updatedDevice ->
+
+                        if (updatedDevice != null) {
+                            Log.d("AppViewModel", "getDeviceDataByDeviceId data received: $updatedDevice")
+                            parseUpdateDeviceIngfo(context,updatedDevice)
+                        } else {
+                            Log.w("AppViewModel", "getDeviceDataByDeviceId data is null for ID: $deviceId")
+                        }
+                    },
+                    onFailure = { exception ->
+                        Log.e("AppViewModel", "Failed to get playlist data: ${exception.message}", exception)
+                        println("Error getting playlist data: ${exception.message}")
+                    }
+                )
+            } catch (e: Exception) {
+                Log.e("AppViewModel", "Exception in getPlaylistData: ${e.message}", e)
+                e.printStackTrace()
+            }
+        }
+    }
+
+
     fun getPlaylistData(context: Context,playlist_id: String) {
         viewModelScope.launch {
             try {
@@ -1372,7 +1307,7 @@ class AppViewModel @Inject constructor(
 
     // Method to check and reconnect subscriptions after sleep mode
     fun checkAndReconnectSubscriptions(context: Context, deviceId: String) {
-        viewModelScope.launch {
+       /* viewModelScope.launch {
             try {
                 Log.d("AppViewModel", "Checking subscription health for device: $deviceId")
                 
@@ -1445,7 +1380,7 @@ class AppViewModel @Inject constructor(
                     Log.e("AppViewModel", "Failed to force reconnection: ${reconnectError.message}", reconnectError)
                 }
             }
-        }
+        }*/
     }
 
     // Method to handle app resume from sleep mode
@@ -1616,6 +1551,8 @@ class AppViewModel @Inject constructor(
                             isAuthenticated = true,
                             screen = Screen.Player
                         ) }
+                        val deviceId = getDeviceId(context)
+                        subcribeChannelForPlaylistScheduleData(context,deviceId)
                         println("🎉 User authenticated successfully, navigating to Player screen")
                     } else {
                         println("❌ Token is null, authentication failed")
@@ -1660,7 +1597,17 @@ class AppViewModel @Inject constructor(
         }
 
     }
-
+    fun subcribeChannelForPlaylistScheduleData(context: Context,deviceId: String){
+        viewModelScope.launch {
+            getDeviceDataByDeviceId(context, deviceId)
+            delay(1000)
+            getScheduleJsonPlaylist(context, deviceId)
+            delay(1000)
+            subscribeToCheckDevicesForPlaylistUpdate(context,deviceId)
+            delay(1000)
+            subscribeToCheckScheduleJsonUpdate(context,deviceId)
+        }
+    }
     fun signIn(context:Context,email: String?, password: String?) {
         viewModelScope.launch {
             // Validate input parameters
@@ -1710,6 +1657,8 @@ class AppViewModel @Inject constructor(
                                 isAuthenticated = true,
                                 screen = Screen.Player
                             ) }
+                            val deviceId = getDeviceId(context)
+                            subcribeChannelForPlaylistScheduleData(context,deviceId)
                             println("🎉 User authenticated successfully, navigating to Player screen")
                             return@launch // Success, exit retry loop
                         } else {
@@ -2221,93 +2170,7 @@ class AppViewModel @Inject constructor(
              }
          }
      }
-/*
-    fun loadScheduleJsonPlaylistFromStorage(context: Context) {
-        viewModelScope.launch {
-            try {
-                Log.d("AppViewModel", "🔄 Loading playlist from SharedPreferences...")
 
-                if (sharedPreferencesManager == null) {
-                    Log.w("AppViewModel", "SharedPreferencesManager is null, cannot load playlist")
-                    return@launch
-                }
-
-                // Check if we have stored playlist data
-                val storedConfig = sharedPreferencesManager.getScheduleJsonConfig(context)
-                val downloadStatus = sharedPreferencesManager.getDownloadStatus(context)
-
-                Log.d("AppViewModel", "📱 Schedule SharedPreferences check - Config: ${storedConfig != null}, Download: $downloadStatus")
-
-                if (storedConfig != null && downloadStatus) {
-                    Log.d("AppViewModel", "✅ Found stored Schedule Json with ${storedConfig.schedule_json.size} containers")
-
-                    // Log playlist details for debugging
-                    storedConfig.schedule_json.forEachIndexed { index, container ->
-                        Log.d("AppViewModel", "Container $index: Schedule events size = ${container.events?.size ?: "null"}")
-                        if (container.events.isNullOrEmpty()) {
-                            Log.w("AppViewModel", "Container $index has null or empty playlist!")
-                        }
-                    }
-
-                    // Use stored playlist if available and download is completed
-                    val validContainers = storedConfig.schedule_json.filterNotNull().filter { container ->
-                        container.events?.isNotEmpty() == true
-                    }
-
-                    Log.d("AppViewModel", "Filtered containers: ${validContainers.size} out of ${storedConfig.schedule_json.size}")
-
-                    if (validContainers.isNotEmpty()) {
-                        _uiState.update { it.copy(
-                            playlistScheduleJsonConfig = storedConfig,
-                         //   playerContainers = validContainers,
-                            isPlaylistMode = true,
-                            downloadCompleted = true
-                        ) }
-
-                        Log.d("AppViewModel", "🎬 Successfully loaded playlist from storage with ${validContainers.size} containers")
-                        Log.d("AppViewModel", "🎬 Successfully loaded Schedule Json Files :: "+ Gson().toJson(storedConfig))
-                        // Update screen mode automatically
-                       // updateScreenMode()
-                    } else {
-                        Log.w("AppViewModel", "No valid containers found in stored playlist")
-                        _uiState.update { it.copy(
-                            isPlaylistMode = false,
-                            playerContainers = emptyList()
-                        ) }
-                    }
-                }
-                else {
-                    Log.d("AppViewModel", "📱 ScheduleNo stored playlist found or download not completed")
-                    Log.d("AppViewModel", "  Schedule  - Stored config: ${storedConfig != null}")
-                    Log.d("AppViewModel", "   Schedule- Download status: $downloadStatus")
-
-                    // Clear any invalid stored data
-                  */
-/*  if (storedConfig != null && !downloadStatus) {
-                        Log.d("AppViewModel", "🧹 Clearing incomplete Schedule playlist data")
-                        sharedPreferencesManager.clearSchedulePlaylistData(context)
-                    }
-*//*
-
-                    */
-/*_uiState.update { it.copy(
-                        isPlaylistMode = false,
-                        playerContainers = emptyList()
-                    ) }*//*
-
-                }
-
-            } catch (e: Exception) {
-                Log.e("AppViewModel", "❌ Error loading Schedule playlist from storage: ${e.message}", e)
-                _uiState.update { it.copy(
-                    error = "Error loading stored playlist: ${e.message}",
-                    isPlaylistMode = false,
-                    playerContainers = emptyList()
-                ) }
-            }
-        }
-    }
-*/
 
 
     fun startPlaylistDownload(context: Context?, playlistConfig: PlaylistConfig? = null) {

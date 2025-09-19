@@ -175,32 +175,7 @@ class SupabaseRepository @Inject constructor(
         }
     }
 
-    suspend fun loginWithEmail(emails: String, passwords: String) {
-        try {
-            val session = supabaseConfig.auth.signInWith(Email) {
-                this.email = emails
-                this.password = passwords
-            }
-            println("✅ Logged in, token: ${session}")
-            return session
-        } catch (e: Exception) {
-            println("❌ Login failed: ${e.message}")
-        }
-    }
-    // Device management methods
-    suspend fun createDevice(device: GenerateDeviceOtp): Result<GenerateDeviceOtp> {
-        return try {
-            val response = supabaseConfig.database
-                .from("devices")
-                .upsert(device) {
-                    select(Columns.list("device_id"))
-                }
-            val createdDevice = response.decodeSingle<GenerateDeviceOtp>()
-            Result.success(createdDevice)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
+
 
     //update downloading status for playlist
     suspend fun updatePlaylistDownloadingStatus(
@@ -248,7 +223,7 @@ class SupabaseRepository @Inject constructor(
     }
 
 
-    suspend fun getDeviceById(deviceId: String): Result<GenerateDeviceOtp?> {
+    suspend fun getDeviceById(deviceId: String): Result<Devices?> {
         return try {
             val response = supabaseConfig.database
                 .from("devices")
@@ -257,7 +232,7 @@ class SupabaseRepository @Inject constructor(
                         eq("device_id", deviceId)
                     }
                 }
-            val devices = response.decodeList<GenerateDeviceOtp>()
+            val devices = response.decodeList<Devices>()
             Result.success(devices.firstOrNull())
         } catch (e: Exception) {
             Result.failure(e)
@@ -710,233 +685,8 @@ class SupabaseRepository @Inject constructor(
             Result.failure(e)
         }
     }
-    fun subscribeToCheckScheduleJsonUpdate(deviceId: String): Flow<ScheduleJsonConfig> {
-        println("schedule DeviceId::$deviceId")
-        return flow {
-            while (true) {
-                try {
-                    Log.d("SupabaseRepository", "Starting schedule subscription for device: $deviceId")
-                    
-                    // Ensure realtime connection with retry logic
-                    try {
-                        supabaseConfig.realtime.connect()
-                        Log.d("SupabaseRepository", "Realtime connection established for schedule")
-                    } catch (e: Exception) {
-                        Log.e("SupabaseRepository", "Failed to connect to realtime: ${e.message}", e)
-                        delay(2000) // Wait before retry
-                        continue
-                    }
 
-                    // Remove previous channel if exists
-                    deviceChannelForSchedule?.let {
-                        try {
-                            it.unsubscribe()
-                            supabaseConfig.realtime.removeChannel(it)
-                        } catch (e: Exception) {
-                            Log.w("SupabaseRepository", "Error removing previous schedule channel: ${e.message}")
-                        }
-                    }
 
-                    val channel = supabaseConfig.realtime.channel("realtime:public:schedule_json")
-                    deviceChannelForSchedule = channel
-
-                    println("schedule channel name::realtime:public:schedule_json")
-
-                     val flow = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
-                    table = "schedule_json"
-                    filter = "device_id=eq.$deviceId"
-                }
-                        .filter { action ->
-                            println("schedule action:$action")
-                            action is PostgresAction.Insert || action is PostgresAction.Update
-                        }
-                        .map { action ->
-                            println("map schedule action:$action")
-                            
-                            // For UPDATE actions, we need to fetch the full data since realtime only sends changed columns
-                            if (action is PostgresAction.Update)
-                            {
-                                println("Update detected, fetching full data for device: $deviceId")
-                                try {
-                                    // Fetch the complete row data including schedule_json
-                                    val fullData = getScheduleJsonTable(deviceId)
-                                    if (fullData.isSuccess && fullData.getOrNull() != null) {
-                                        println("Successfully fetched full schedule data: ${fullData.getOrNull()}")
-                                        fullData.getOrNull()!!
-                                    } else {
-                                        Log.e("SupabaseRepository", "Failed to fetch schedule data: ${fullData.exceptionOrNull()}")
-                                        throw Exception("Failed to fetch updated schedule data: ${fullData.exceptionOrNull()?.message}")
-                                    }
-                                } catch (e: Exception) {
-                                    Log.e("SupabaseRepository", "Error fetching full schedule data: ${e.message}", e)
-                                    throw e
-                                }
-                            }
-                            else if (action is PostgresAction.Insert)
-                            {
-                                println("Insert detected, fetching full data for device: $deviceId")
-                                try {
-                                    // Fetch the complete row data including schedule_json
-                                    val fullData = getScheduleJsonTable(deviceId)
-                                    if (fullData.isSuccess && fullData.getOrNull() != null) {
-                                        println("Insert Successfully fetched full schedule data: ${fullData.getOrNull()}")
-                                        fullData.getOrNull()!!
-                                    } else {
-                                        Log.e("SupabaseRepository", "InsertFailed to fetch schedule data: ${fullData.exceptionOrNull()}")
-                                        throw Exception("Failed to fetch Insert schedule data: ${fullData.exceptionOrNull()?.message}")
-                                    }
-                                } catch (e: Exception) {
-                                    Log.e("SupabaseRepository", "Insert Error fetching full schedule data: ${e.message}", e)
-                                    throw e
-                                }
-                            }
-                            else {
-                                throw Exception("Unsupported action type: ${action.javaClass.simpleName}")
-                            }
-                        }
-
-                    // Subscribe to channel
-                    channel.subscribe(blockUntilSubscribed = true)
-                    Log.d("SupabaseRepository", "Schedule Channel subscribed successfully")
-
-                    // Emit values until something fails
-                    emitAll(flow)
-
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                    Log.e("SupabaseRepository", "Realtime Schedule subscription failed: ${e.message}", e)
-                    delay(5000) // wait 5s before retry
-                    Log.d("SupabaseRepository", "Schedule Retrying subscription...")
-                }
-            }
-        }
-    }
-
-    suspend fun getSubscribePlaylistChangeData(playlist_id: String): Flow<PlaylistData>{
-        Log.d("SupabaseRepository", "Starting subscription to device changes for deviceId: $playlist_id")
-
-        try {
-            // Connect first
-            supabaseConfig.realtime.connect()
-            Log.d("SupabaseRepository", "Realtime connection established")
-
-            val channel: RealtimeChannel = supabaseConfig.realtime.channel("playlist")
-            Log.d("SupabaseRepository", "Channel created: playlist")
-
-            // Create flow for changes
-            val flow = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
-                table = "playlist"
-                filter = "playlist_id=eq.$playlist_id"
-            }
-                .filter { action ->
-                    Log.d("SupabaseRepository", "Received action: $action")
-                    action is PostgresAction.Insert || action is PostgresAction.Update
-                }
-                .map { action ->
-                    Log.d("SupabaseRepository", "Processing action: $action")
-                    val record = when (action) {
-                        is PostgresAction.Insert -> {
-                            Log.d("SupabaseRepository", "Insert action record: ${action.record}")
-                            action.record
-                        }
-                        is PostgresAction.Update -> {
-                            Log.d("SupabaseRepository", "Update action record: ${action.record}")
-                            action.record
-                        }
-                        else -> {
-                            Log.d("SupabaseRepository", "Unknown action type: ${action.javaClass.simpleName}")
-                            emptyMap()
-                        }
-                    }
-
-                    Log.d("SupabaseRepository", "Raw record data: $record")
-
-                    // Check if record is empty
-                    if (record.isEmpty()) {
-                        Log.w("SupabaseRepository", "Empty record received from Supabase")
-                        throw Exception("Empty record received from Supabase")
-                    }
-
-                    try {
-                        val gson = Gson()
-                        val jsonString = gson.toJson(record)
-                        Log.d("SupabaseRepository", "JSON string created: $jsonString")
-                        
-                        val playlistData: PlaylistData = gson.fromJson(jsonString, PlaylistData::class.java)
-                        Log.d("SupabaseRepository", "Created PlaylistData object: $playlistData")
-                        playlistData
-                    } catch (e: Exception) {
-                        Log.e("SupabaseRepository", "Error parsing record to PlaylistData: ${e.message}", e)
-                        Log.e("SupabaseRepository", "Record that failed: $record")
-                        throw e
-                    }
-                }
-
-            // Must subscribe AFTER setting flow
-            channel.subscribe(blockUntilSubscribed = true)
-            Log.d("SupabaseRepository", "Channel subscribed successfully")
-
-            return flow
-
-        } catch (e: Exception) {
-            Log.e("SupabaseRepository", "Error in subscribeToDeviceChanges: ${e.message}", e)
-            throw e
-        }
-    }
-    suspend fun getSubscribePlaylistChangedData(playlist_id: String): Flow<PlaylistChange> {
-        Log.d("SupabaseRepository", "Starting subscription to playlist changes for playlistId: $playlist_id")
-
-        try {
-            // Connect first
-            supabaseConfig.realtime.connect()
-            Log.d("SupabaseRepository", "Realtime connection established")
-
-            val channel: RealtimeChannel = supabaseConfig.realtime.channel("playlist")
-            Log.d("SupabaseRepository", "Channel created: playlist")
-
-            val gson = Gson()
-
-            val flow = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
-                table = "playlist"
-                filter = "playlist_id=eq.$playlist_id"
-            }
-                .filter { action ->
-                    action is PostgresAction.Insert ||
-                            action is PostgresAction.Update ||
-                            action is PostgresAction.Delete
-                }
-                .map { action ->
-                    when (action) {
-                        is PostgresAction.Insert -> {
-                            Log.d("SupabaseRepository", "Insert action: ${action.record}")
-                            val data = gson.fromJson(gson.toJson(action.record), PlaylistData::class.java)
-                            PlaylistChange.Insert(data)
-                        }
-                        is PostgresAction.Update -> {
-                            Log.d("SupabaseRepository", "Update action: ${action.record}")
-                            val data = gson.fromJson(gson.toJson(action.record), PlaylistData::class.java)
-                            PlaylistChange.Update(data)
-                        }
-                        is PostgresAction.Delete -> {
-                            Log.d("SupabaseRepository", "Delete action: ${action.oldRecord}")
-                            val data = gson.fromJson(gson.toJson(action.oldRecord), PlaylistData::class.java)
-                            PlaylistChange.Delete(data)
-                        }
-                        else -> throw Exception("Unhandled action type: ${action.javaClass.simpleName}")
-                    }
-                }
-
-            // Subscribe after creating flow
-            channel.subscribe(blockUntilSubscribed = true)
-            Log.d("SupabaseRepository", "Channel subscribed successfully")
-
-            return flow
-
-        } catch (e: Exception) {
-            Log.e("SupabaseRepository", "Error in subscribeToPlaylistChanges: ${e.message}", e)
-            throw e
-        }
-    }
 
     sealed class ScheduleChange {
         data class Insert(val data: ScheduleJsonConfig) : ScheduleChange()
@@ -1094,19 +844,7 @@ class SupabaseRepository @Inject constructor(
         data class Delete(val oldData: PlaylistData) : PlaylistChange()
     }
     
-    /**
-     * Check if realtime connection is healthy
-     */
-    fun isRealtimeHealthy(): Boolean {
-        return try {
-            // Simple check - try to access realtime config
-            supabaseConfig.realtime != null
-        } catch (e: Exception) {
-            Log.w("SupabaseRepository", "Error checking realtime health: ${e.message}")
-            false
-        }
-    }
-    
+
     /**
      * Force reconnect to realtime
      */

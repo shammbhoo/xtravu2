@@ -3,6 +3,7 @@ package com.mob.xtravu2.ui.view
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,6 +28,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.mob.xtravu2.data.model.PlayerContainer
 import com.mob.xtravu2.data.model.PlaylistItem
@@ -77,103 +82,95 @@ fun PlayerContainer(
     modifier: Modifier = Modifier
 ) {
     var currentIndex by remember { mutableStateOf(0) }
-    var playbackJob by remember { mutableStateOf<Job?>(null) }
-    var restartCycle by remember { mutableStateOf(0) }
-    var shouldAdvance by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
+    var cycleCount by remember { mutableStateOf(0) }
 
     fun playNextItem() {
-        playbackJob?.cancel()
-
         if (container.playlist.isNullOrEmpty()) return
+
         if (currentIndex >= container.playlist.size) currentIndex = 0
 
         val item = container.playlist.getOrNull(currentIndex) ?: return
         println("🎬 Playing item: ${item.name} (${item.type}) at index $currentIndex")
+    }
 
-        // Create coroutine job for ALL item types to respect duration
-        playbackJob = scope.launch {
-            val delayDuration = (item.duration!!.toDoubleOrNull() ?: 5.0) * 1000
-            println("⏱️ Playing ${item.name} for ${delayDuration}ms (duration: ${item.duration})")
-            delay(delayDuration.toLong())
-
-            // Signal that we should advance to next item
-            shouldAdvance = true
-            println("🔄 Signaling to advance to next item")
+    // Common onPlayNext lambda
+    val onPlayNext: () -> Unit = {
+        if (container.playlist.size == 1) {
+            println("🔄 Single item detected, repeating: ${container.playlist[0].name}")
+            cycleCount++
+            playNextItem()
+        } else {
+            currentIndex = if (currentIndex + 1 < container.playlist.size) currentIndex + 1 else 0
+            println("🔄 Multiple items detected, advancing to index: $currentIndex")
+            playNextItem()
         }
     }
 
-    // Start playback when playlist changes
     LaunchedEffect(container.playlist?.size ?: 0) {
         if (!container.playlist.isNullOrEmpty()) {
             currentIndex = 0
-            shouldAdvance = false
             playNextItem()
         }
     }
 
-    // Watch for shouldAdvance changes and advance to next item
-    LaunchedEffect(shouldAdvance) {
-        if (shouldAdvance && !container.playlist.isNullOrEmpty()) {
-            val nextIndex = if (currentIndex + 1 < container.playlist.size) currentIndex + 1 else 0
-            currentIndex = nextIndex
-            shouldAdvance = false
-            println("🔄 Advanced to next item at index: $currentIndex")
-            playNextItem()
-        }
-    }
-
-    // Lifecycle handling
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_PAUSE -> playbackJob?.cancel()
-                Lifecycle.Event.ON_RESUME -> if (!container.playlist.isNullOrEmpty()) playNextItem()
-                else -> {}
-            }
+            if (event == Lifecycle.Event.ON_RESUME && !container.playlist.isNullOrEmpty()) playNextItem()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            playbackJob?.cancel()
         }
     }
-
-    Box(modifier = modifier.background(Color.Black)) {
-        if (!container.playlist.isNullOrEmpty() && currentIndex < container.playlist.size) {
-            val currentItem = container.playlist[currentIndex]
-            println("🖼️ Rendering item at index $currentIndex: ${currentItem.name} (${currentItem.type})")
-            when (currentItem.type!!.toPlaylistItemType()) {
-                PlaylistItemType.IMAGE -> ImagePlayer(item = currentItem)
-                PlaylistItemType.VIDEO -> VideoPlayer(
-                    item = currentItem,
-                    restartKey = currentIndex, // Use currentIndex as key to recreate VideoPlayer
-                    container = container,
-                    currentIndex = currentIndex,
-                    onIndexChange = { newIndex -> currentIndex = newIndex },
-                    onRestartCycleChange = { newCycle -> restartCycle = newCycle },
-                    onPlayNext = {
-                        // Advance index here
-                        currentIndex =
-                            if (currentIndex + 1 < container.playlist.size) currentIndex + 1 else 0
-                        playNextItem()
-                    }
-                )
-                PlaylistItemType.WEBPAGE -> WebPagePlayer(item = currentItem)
-                PlaylistItemType.HTMLPACKAGE -> HtmlPackagePlayer(item = currentItem)
+    key(cycleCount) {
+        // Composable content
+        Box(modifier = modifier.background(Color.Black)) {
+            if (!container.playlist.isNullOrEmpty() && currentIndex < container.playlist.size) {
+                val currentItem = container.playlist[currentIndex]
+                println("🖼️ Rendering item at index $currentIndex: ${currentItem.name} (${currentItem.type})")
+                when (currentItem.type!!.toPlaylistItemType()) {
+                    PlaylistItemType.IMAGE -> ImagePlayer(item = currentItem, onPlayNext = onPlayNext)
+                    PlaylistItemType.VIDEO -> ExoVideoPlayer(
+                        item = currentItem,
+                        restartKey = currentIndex,
+                        container = container,
+                        currentIndex = currentIndex,
+                        onIndexChange = { newIndex -> currentIndex = newIndex },
+                        onRestartCycleChange = { newCycle -> },
+                        onPlayNext = onPlayNext
+                    )
+                    PlaylistItemType.WEBPAGE -> WebPagePlayer(item = currentItem, onPlayNext = onPlayNext)
+                    PlaylistItemType.HTMLPACKAGE -> HtmlPackagePlayer(item = currentItem, onPlayNext = onPlayNext)
+                }
             }
         }
     }
+
 }
 
 @Composable
-fun ImagePlayer(item: PlaylistItem) {
-    AsyncImage(
-        model = item.url,
-        contentDescription = item.name,
-        modifier = Modifier.fillMaxSize(),
-        contentScale = ContentScale.FillBounds
-    )
+fun ImagePlayer(
+    item: PlaylistItem,
+    onPlayNext: () -> Unit
+) {
+    // Start duration timer for image using LaunchedEffect
+    LaunchedEffect(item.url, item.duration) {
+        val duration = (item.duration!!.toDoubleOrNull() ?: 5.0) * 1000
+        println("🖼️ Image duration timer: ${item.name} for ${duration}ms")
+        delay(duration.toLong())
+        println("🖼️ Image duration timer completed, advancing to next item")
+        onPlayNext()
+    }
+    
+    // Only recreate AsyncImage when URL changes, not on every refresh
+    key(item.url) {
+        AsyncImage(
+            model = item.url,
+            contentDescription = item.name,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.FillBounds
+        )
+    }
 }
 
 @Composable
@@ -188,12 +185,13 @@ fun VideoPlayer(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var videoViewRef by remember { mutableStateOf<android.widget.VideoView?>(null) }
 
     key(restartKey) {
-        println("🎬 Creating VideoPlayer with key: $restartKey for video: ${item.name}")
         AndroidView(
-            factory = { context ->
-                android.widget.VideoView(context).apply {
+            factory = { ctx ->
+                android.widget.VideoView(ctx).apply {
+                    videoViewRef = this
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
@@ -203,43 +201,181 @@ fun VideoPlayer(
                     setOnPreparedListener { mediaPlayer ->
                         mediaPlayer.isLooping = false
                         mediaPlayer.start()
-                        println("🎥 Video started: ${item.name}")
+                        println("🎬 Video started: ${item.name}")
+
+                        val durationMs = (item.duration?.toDoubleOrNull() ?: 5.0) * 1000
+                        val hasMultipleItems = (container.playlist?.size ?: 0) > 1
+
+                        // ✅ Force cutoff after item.duration
+                        scope.launch {
+                            delay(durationMs.toLong())
+                            if (hasMultipleItems) {
+                                println("⏹ Cut video at $durationMs ms → go next")
+                                stopPlayback()
+                                onPlayNext()
+                            } else {
+                                println("🔄 Single-item playlist: smooth restart at $durationMs ms")
+                                seekTo(0)
+                                start()
+                                onRestartCycleChange(restartKey + 1)
+                            }
+                        }
                     }
 
                     setOnCompletionListener {
-                        println("🎥 Video completed: ${item.name}")
-                        // If video ends before duration, restart it to fill the time
-                        // But only if there are multiple items in the playlist
-                        val videoDuration = item.duration!!.toDoubleOrNull() ?: 5.0
-                        val videoLengthMs = duration
+                        val hasMultipleItems = (container.playlist?.size ?: 0) > 1
+                        println("🎥 Video ended before item.duration, restarting loop…")
 
-                        if (container.playlist.size==1){
-                            println("🔄 Video is shorter than duration, restarting to fill time (multiple items)")
-                            start()
+                        // ✅ Always restart so video loops until timer decides
+                        seekTo(0)
+                        start()
+
+                        // If single item, timer will trigger smooth restart forever
+                        if (!hasMultipleItems) {
+                            println("🔄 Single item: keep looping until cutoff restarts again")
                         }
-                        else{
-                            val hasMultipleItems = container.playlist?.size ?: 0 > 1
-
-                            if (videoLengthMs > 0 && videoLengthMs < (videoDuration * 1000) && hasMultipleItems) {
-                                println("🔄 Video is shorter than duration, restarting to fill time (multiple items)")
-                                start()
-                            } else {
-                                println("🔄 Video completed, advancing to next item")
-                                scope.launch {
-                                    onPlayNext()
-                                }
-                            }
-                        }
-
                     }
 
                     setOnErrorListener { _, what, extra ->
-                        println("❌ Video error: ${item.name}, what=$what, extra=$extra")
-                        scope.launch {
-                            onPlayNext() // ✅ Skip to next if error
-                        }
+                        println("❌ Error playing ${item.name}, what=$what, extra=$extra")
+                        scope.launch { onPlayNext() }
                         true
                     }
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+            update = { videoViewRef = it }
+        )
+    }
+}
+
+@Composable
+fun ExoVideoPlayer(
+    item: PlaylistItem,
+    restartKey: Int = 0,
+    container: PlayerContainer,
+    currentIndex: Int,
+    onIndexChange: (Int) -> Unit,
+    onRestartCycleChange: (Int) -> Unit,
+    onPlayNext: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    // Keep player across recompositions
+    val exoPlayer = remember {
+        ExoPlayer.Builder(context).build().apply {
+            repeatMode = Player.REPEAT_MODE_ALL // we handle looping manually
+        }
+    }
+
+    // Prepare media
+    LaunchedEffect(item.url, restartKey) {
+        val mediaItem = MediaItem.fromUri(item.url!!)
+        exoPlayer.setMediaItem(mediaItem)
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = true
+
+        val durationMs = (item.duration?.toDoubleOrNull() ?: 5.0) * 1000
+        val hasMultipleItems = (container.playlist?.size ?: 0) > 1
+
+        println("🎬 ExoPlayer started: ${item.name}")
+
+        // ✅ Cutoff after item.duration
+        scope.launch {
+            delay(durationMs.toLong())
+            if (hasMultipleItems) {
+                println("⏹ Cut video at $durationMs ms → go next")
+                exoPlayer.stop()
+                onPlayNext()
+            } else {
+                println("🔄 Single-item playlist → smooth restart at $durationMs ms")
+                exoPlayer.seekTo(0)
+                exoPlayer.playWhenReady = true
+                onRestartCycleChange(restartKey + 1)
+            }
+        }
+    }
+
+    // Restart loop if video ends before item.duration
+    DisposableEffect(exoPlayer) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_ENDED) {
+                    val hasMultipleItems = (container.playlist?.size ?: 0) > 1
+                    println("🎥 Video ended before item.duration")
+
+                    if (!hasMultipleItems) {
+                        // Single item → loop until cutoff
+                        exoPlayer.seekTo(0)
+                        exoPlayer.playWhenReady = true
+                    }
+                }
+            }
+        }
+        exoPlayer.addListener(listener)
+
+        onDispose {
+            exoPlayer.removeListener(listener)
+            exoPlayer.release()
+        }
+    }
+
+    // ExoPlayer view
+    AndroidView(
+        factory = {
+            PlayerView(context).apply {
+                useController = false
+                player = exoPlayer
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            }
+        },
+        modifier = Modifier.fillMaxSize()
+    )
+}
+
+@Composable
+fun WebPagePlayer(
+    item: PlaylistItem,
+    onPlayNext: () -> Unit
+) {
+    // Start duration timer for webpage using LaunchedEffect
+    LaunchedEffect(item.url, item.duration) {
+        val duration = (item.duration!!.toDoubleOrNull() ?: 5.0) * 1000
+        println("🌐 Loading webpage: ${item.name} for ${duration}ms")
+        delay(duration.toLong())
+        println("🌐 Webpage duration completed, advancing to next item")
+        onPlayNext()
+    }
+    
+    // Only recreate WebView when URL changes, not on every refresh
+    key(item.url) {
+        AndroidView(
+            factory = { context ->
+                WebView(context).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    webViewClient = WebViewClient()
+                    settings.apply {
+                        javaScriptEnabled = true
+                        domStorageEnabled = true
+                        loadWithOverviewMode = true
+                        useWideViewPort = true
+                    }
+                    loadUrl(item.url!!)
+                    println("🌐 WebView created and loading: ${item.url}")
+                }
+            },
+            update = { webView ->
+                // Update existing WebView instead of recreating
+                if (webView.url != item.url) {
+                    webView.loadUrl(item.url!!)
+                    println("🌐 WebView updated with new URL: ${item.url}")
                 }
             },
             modifier = Modifier.fillMaxSize()
@@ -248,49 +384,49 @@ fun VideoPlayer(
 }
 
 @Composable
-fun WebPagePlayer(item: PlaylistItem) {
-    AndroidView(
-        factory = { context ->
-            WebView(context).apply {
-                layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-                webViewClient = WebViewClient()
-                settings.apply {
-                    javaScriptEnabled = true
-                    domStorageEnabled = true
-                    loadWithOverviewMode = true
-                    useWideViewPort = true
+fun HtmlPackagePlayer(
+    item: PlaylistItem,
+    onPlayNext: () -> Unit
+) {
+    // Start duration timer for HTML package using LaunchedEffect
+    LaunchedEffect(item.url, item.duration) {
+        val duration = (item.duration!!.toDoubleOrNull() ?: 5.0) * 1000
+        println("📦 Loading HTML package: ${item.name} for ${duration}ms")
+        delay(duration.toLong())
+        println("📦 HTML package duration completed, advancing to next item")
+        onPlayNext()
+    }
+    
+    // Only recreate WebView when URL changes, not on every refresh
+    key(item.url) {
+        AndroidView(
+            factory = { context ->
+                WebView(context).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    webViewClient = WebViewClient()
+                    settings.apply {
+                        javaScriptEnabled = true
+                        domStorageEnabled = true
+                        allowFileAccess = true
+                        allowContentAccess = true
+                    }
+                    loadUrl(item.url!!)
+                    println("📦 WebView created and loading: ${item.url}")
                 }
-                loadUrl(item.url!!)
-            }
-        },
-        modifier = Modifier.fillMaxSize()
-    )
-}
-
-@Composable
-fun HtmlPackagePlayer(item: PlaylistItem) {
-    AndroidView(
-        factory = { context ->
-            WebView(context).apply {
-                layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-                webViewClient = WebViewClient()
-                settings.apply {
-                    javaScriptEnabled = true
-                    domStorageEnabled = true
-                    allowFileAccess = true
-                    allowContentAccess = true
+            },
+            update = { webView ->
+                // Update existing WebView instead of recreating
+                if (webView.url != item.url) {
+                    webView.loadUrl(item.url!!)
+                    println("📦 WebView updated with new URL: ${item.url}")
                 }
-                loadUrl(item.url!!)
-            }
-        },
-        modifier = Modifier.fillMaxSize()
-    )
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+    }
 }
 
 

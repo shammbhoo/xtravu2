@@ -43,6 +43,10 @@ class AuthUseCase @Inject constructor(
     suspend fun subscribeToApkVersionChanges() : Flow<UpdateInfo>{
         return supabaseRepository.subscribeToApkVersionChanges()
     }
+    suspend fun getDeviceById(deviceId: String): Result<Devices?>{
+        return supabaseRepository.getDeviceById(deviceId)
+    }
+
     suspend fun insertDeviceTelemetryData(deviceTelemetry: DeviceTelemetry) : Result<DeviceTelemetry>{
         return supabaseRepository.insertDeviceTelemetryData(deviceTelemetry)
     }

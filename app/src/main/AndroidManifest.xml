@@ -64,7 +64,8 @@
         </receiver>
         <service
             android:name=".services.WakeMonitorService"
-            android:exported="false" />
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
         
         <!-- FileProvider for APK installation -->
         <provider

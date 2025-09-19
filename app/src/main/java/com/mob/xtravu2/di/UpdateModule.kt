@@ -34,3 +34,4 @@ object UpdateModule {
         return UpdateManager(updateCheckerService, updateDownloadService)
     }
 }
+

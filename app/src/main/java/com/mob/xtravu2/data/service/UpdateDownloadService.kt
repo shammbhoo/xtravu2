@@ -144,7 +144,12 @@ class UpdateDownloadService @Inject constructor() {
             addAction(DownloadManager.ACTION_NOTIFICATION_CLICKED)
         }
 
-        context.registerReceiver(downloadReceiver, filter)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.registerReceiver(downloadReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            context.registerReceiver(downloadReceiver, filter)
+        }
     }
     
     /**

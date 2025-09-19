@@ -347,14 +347,7 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
     val deviceId = viewModel.getDeviceId(context)
     Log.d("PlaylistModeScreen", "Device ID: $deviceId")
 
-    // Subscribe to device changes only once when the screen is displayed
-    LaunchedEffect(deviceId, state.isAuthenticated, isConnected) {
-        Log.d("PlaylistModeScreen", "state.isAuthenticated: ${state.isAuthenticated}, isConnected: $isConnected")
-        if (deviceId.isNotEmpty() && isConnected) {
-          viewModel.subscribeToCheckDevicesForPlaylistUpdate(context,deviceId)
-           // viewModel.getPlaylistData(context,"24fffcda-8c8e-46fe-8f1d-fe25ec3a2392")
-        }
-    }
+
 
     // Re-subscribe when device comes back from sleep mode
     LaunchedEffect(Unit, state.isAuthenticated) {
@@ -393,24 +386,8 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
             viewModel.stopDeviceSubscription()
         }
     }
-    
-    LaunchedEffect(deviceId, state.isAuthenticated, isConnected) {
-        if (deviceId.isNotEmpty() && isConnected) {
-            viewModel.getScheduleJsonPlaylist(context,deviceId)
-        }
-    }
 
-    LaunchedEffect(deviceId, state.isAuthenticated, isConnected) {
-        if (deviceId.isNotEmpty() && state.isAuthenticated && isConnected) {
-            Log.d("PlaylistModeScreen", "Starting subscription for Schedule Json: $deviceId")
-            viewModel.subscribeToCheckScheduleJsonUpdate(context, deviceId)
-        } else {
-            println("deviceId deviceIddeviceIddeviceIddeviceId::$deviceId")
-            println("state.isAuthenticated::${state.isAuthenticated}")
-            println("isConnected::${isConnected}")
-            Log.w("PlaylistModeScreen", "Device ID is empty, not authenticated, or no connectivity - cannot subscribe to schedule")
-        }
-    }
+
     
     DisposableEffect(deviceId) {
         onDispose {
@@ -574,9 +551,18 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
             Log.d("PlaylistModeScreen", "Rendering playlist view - containers: ${state.playerContainers.size}, completed: ${state.downloadCompleted}")
             // Use a comprehensive key that includes content changes, not just size
             // Create a unique key based on container content (positions, URLs, etc.)
+          /*  val containerKey = state.playerContainers.joinToString("|") { container ->
+                "${container.id}_${container.pos_x}_${container.pos_y}_${container.pos_z}_${container.playlist.size}_${container.playlist.joinToString(",") {
+                    item -> item.url!!
+                }}"
+            }*/
             val containerKey = state.playerContainers.joinToString("|") { container ->
-                "${container.id}_${container.pos_x}_${container.pos_y}_${container.pos_z}_${container.playlist.size}_${container.playlist.joinToString(",") { item -> item.url!! }}"
+                "${container.id}_${container.pos_x}_${container.pos_y}_${container.pos_z}_${container.playlist.size}_" +
+                        container.playlist.joinToString(",") { item ->
+                            "${item.url ?: "null"}_${item.duration ?: 0L}" // add duration here
+                        }
             }
+
             Log.d("PlaylistModeScreen", "Container key: $containerKey")
             key(containerKey) { // Force recomposition when containers or their content change
                 MultiPlayerContainer(
