@@ -1,6 +1,8 @@
 package com.mob.xtravu2.ui.model
 
+import android.app.Activity
 import android.graphics.Bitmap
+import android.view.View
 import com.mob.xtravu2.data.model.PlayerContainer
 import com.mob.xtravu2.data.model.PlaylistConfig
 import com.mob.xtravu2.data.model.ScheduleJsonConfig
@@ -40,6 +42,10 @@ data class AppState(
     val updateInfo: UpdateInfo?=null,
     val screenCaptureInfo: ScreenCaptureInfo?=null,
     val isScreenCaptureSubscriptionActive: Boolean = false,
+    var activity: Activity?=null,
+    val actionReq:String?=null,
+    val actionReqId: Long?=null
+
 
 )
 enum class ScreenCapture{

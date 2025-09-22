@@ -3,9 +3,12 @@ package com.mob.xtravu2.ui.viewmodel
 import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.media.MediaMetadataRetriever
 import android.provider.Settings
 import android.util.Log
 import android.view.View
+import android.view.ViewGroup
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.gson.Gson
@@ -20,15 +23,18 @@ import com.mob.xtravu2.data.model.ServerPlaylistConfig
 import com.mob.xtravu2.data.repository.SupabaseRepository
 import com.mob.xtravu2.domain.usecase.AuthUseCase
 import com.mob.xtravu2.ui.model.AppState
+import com.mob.xtravu2.ui.model.Constants
 import com.mob.xtravu2.ui.model.Constants.ACCESS_TOKEN
 import com.mob.xtravu2.ui.model.Constants.EMAIL
 import com.mob.xtravu2.ui.model.Constants.PASSWORD
 import com.mob.xtravu2.ui.model.DownloadingStatus
 import com.mob.xtravu2.ui.model.Screen
+import com.mob.xtravu2.ui.model.ScreenCapture
 import com.mob.xtravu2.utils.DeviceInfoUtils
 import com.mob.xtravu2.utils.NetworkMonitor
 import com.mob.xtravu2.utils.FileDownloadManager
 import com.mob.xtravu2.utils.SharedPreferencesManager
+
 import com.mob.xtravu2.utils.getScheduleJsonConfig
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
@@ -79,6 +85,7 @@ class AppViewModel @Inject constructor(
     // Track previous screen for smart back navigation
     private var _previousScreen = MutableStateFlow<Screen?>(null)
     val previousScreen: StateFlow<Screen?> = _previousScreen
+
     
     /**
      * Initialize NetworkMonitor for internet connectivity tracking
@@ -267,433 +274,711 @@ class AppViewModel @Inject constructor(
         }
     }
     fun Bitmap.ensureSoftwareBitmap(): Bitmap {
-        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O && 
-                   this.config == Bitmap.Config.HARDWARE) {
+        return if (this.config == Bitmap.Config.HARDWARE) {
             // Copy to a mutable ARGB_8888 bitmap
             this.copy(Bitmap.Config.ARGB_8888, false)
         } else {
             this
         }
     }
-    fun uploadScreenShotFile(organizationId: String,
+
+    /**
+     * Checks if a bitmap is blank (all black or all white)
+     */
+    private fun isBitmapBlank(bitmap: Bitmap): Boolean {
+        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) {
+            return true
+        }
+        
+        try {
+            // Sample a few pixels from different areas to check if they're all the same color
+            val width = bitmap.width
+            val height = bitmap.height
+            
+            // Sample pixels from corners and center
+            val samplePoints = listOf(
+                0 to 0, // Top-left
+                width - 1 to 0, // Top-right
+                0 to height - 1, // Bottom-left
+                width - 1 to height - 1, // Bottom-right
+                width / 2 to height / 2 // Center
+            )
+            
+            val colors = samplePoints.mapNotNull { (x, y) ->
+                if (x < width && y < height) {
+                    try {
+                        bitmap.getPixel(x, y)
+                    } catch (e: Exception) {
+                        null
+                    }
+                } else null
+            }
+            
+            if (colors.isEmpty()) return true
+            
+            // Check if all sampled pixels are the same color (indicating blank image)
+            val firstColor = colors.first()
+            val isAllSameColor = colors.all { it == firstColor }
+            
+            // Check if it's all black (0xFF000000) or all white (0xFFFFFFFF)
+            val isAllBlack = firstColor == 0xFF000000.toInt()
+            val isAllWhite = firstColor == 0xFFFFFFFF.toInt()
+            
+            return isAllSameColor && (isAllBlack || isAllWhite)
+        } catch (e: Exception) {
+            Log.w("AppViewModel", "Error checking if bitmap is blank: ${e.message}")
+            return true // Assume blank if we can't check
+        }
+    }
+
+    /**
+     * Captures a screenshot that works with video content by using multiple approaches:
+     * 1. First tries to capture using hardware-accelerated methods
+     * 2. Falls back to video frame extraction using MediaMetadataRetriever
+     * 3. Final fallback to traditional View.draw() method
+     * 4. Handles ExoPlayer and VideoView content properly
+     */
+    private fun captureVideoAwareScreenshot(view: View): Bitmap {
+        Log.d("AppViewModel", "Starting video-aware screenshot capture...")
+        
+        return try {
+            // Method 1: Try hardware-accelerated capture first (works best with video content)
+            Log.d("AppViewModel", "Attempting hardware-accelerated capture...")
+            val hardwareResult = captureUsingHardwareAcceleration(view)
+            Log.d("AppViewModel", "Hardware-accelerated capture successful")
+            hardwareResult
+        } catch (e: Exception) {
+            Log.w("AppViewModel", "Hardware acceleration failed, trying video frame extraction: ${e.message}")
+            try {
+                // Method 2: Try video frame extraction
+                Log.d("AppViewModel", "Attempting video frame extraction...")
+                val videoResult = captureWithVideoFrameExtraction(view)
+                Log.d("AppViewModel", "Video frame extraction successful")
+                videoResult
+            } catch (e2: Exception) {
+                Log.w("AppViewModel", "Video frame extraction failed, falling back to View.draw(): ${e2.message}")
+                // Method 3: Final fallback
+                Log.d("AppViewModel", "Attempting View.draw() fallback...")
+                val fallbackResult = captureUsingViewDraw(view)
+                Log.d("AppViewModel", "View.draw() fallback successful")
+                fallbackResult
+            }
+        }
+    }
+
+    /**
+     * Captures screenshot using hardware acceleration - works best with video content
+     */
+    private fun captureUsingHardwareAcceleration(view: View): Bitmap {
+        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        
+        try {
+            // Create a hardware-accelerated canvas
+            val canvas = android.graphics.Canvas(bitmap)
+            canvas.drawColor(android.graphics.Color.BLACK)
+            
+            // Enable hardware acceleration for the view temporarily
+            val originalLayerType = view.layerType
+            view.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            
+            // Force a layout pass to ensure content is rendered
+            view.measure(
+                View.MeasureSpec.makeMeasureSpec(view.width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(view.height, View.MeasureSpec.EXACTLY)
+            )
+            view.layout(0, 0, view.width, view.height)
+            
+            // Draw the view
+            view.draw(canvas)
+            
+            // Restore original layer type
+            view.setLayerType(originalLayerType, null)
+            
+            Log.d("AppViewModel", "Screenshot captured using hardware acceleration")
+            return bitmap
+        } catch (e: Exception) {
+            // Restore original layer type if something went wrong
+            try {
+                view.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            } catch (e2: Exception) {
+                Log.w("AppViewModel", "Error restoring layer type: ${e2.message}")
+            }
+            throw e
+        }
+    }
+
+
+    /**
+     * Traditional screenshot method using View.draw() - works for non-hardware-accelerated content
+     * This method handles hardware bitmaps by using a hardware-accelerated canvas
+     */
+    private fun captureUsingViewDraw(view: View): Bitmap {
+        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        
+        try {
+            // Try hardware-accelerated approach first
+            val canvas = android.graphics.Canvas(bitmap)
+            canvas.drawColor(android.graphics.Color.BLACK)
+            view.draw(canvas)
+            Log.d("AppViewModel", "Screenshot captured using View.draw() with hardware canvas")
+        } catch (e: Exception) {
+            Log.w("AppViewModel", "Hardware canvas failed, trying software approach: ${e.message}")
+            try {
+                // Fallback: Create a software-compatible bitmap and try again
+                val softwareBitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+                val softwareCanvas = android.graphics.Canvas(softwareBitmap)
+                softwareCanvas.drawColor(android.graphics.Color.BLACK)
+                
+                // Force software rendering by disabling hardware acceleration temporarily
+                view.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                view.draw(softwareCanvas)
+                view.setLayerType(View.LAYER_TYPE_HARDWARE, null) // Restore hardware acceleration
+                
+                Log.d("AppViewModel", "Screenshot captured using software rendering fallback")
+                return softwareBitmap
+            } catch (e2: Exception) {
+                Log.w("AppViewModel", "Software rendering also failed, creating blank screenshot: ${e2.message}")
+                // Final fallback: return a blank black bitmap
+                val blankBitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+                val blankCanvas = android.graphics.Canvas(blankBitmap)
+                blankCanvas.drawColor(android.graphics.Color.BLACK)
+                return blankBitmap
+            }
+        }
+        
+        return bitmap
+    }
+
+    /**
+     * Alternative method that tries to capture video content by finding and extracting frames
+     * from ExoPlayer instances within the view hierarchy
+     */
+    private fun captureWithVideoFrameExtraction(view: View): Bitmap {
+        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+        
+        // Set background to black
+        canvas.drawColor(android.graphics.Color.BLACK)
+        
+        try {
+            // First try to get current video frame from ExoPlayer directly
+            val currentVideoFrame = getCurrentVideoFrameFromExoPlayer(view)
+            if (currentVideoFrame != null) {
+                // Scale the frame to fit the canvas if needed
+                val scaledFrame = if (currentVideoFrame.width != view.width || currentVideoFrame.height != view.height) {
+                    Bitmap.createScaledBitmap(currentVideoFrame, view.width, view.height, true)
+                } else {
+                    currentVideoFrame
+                }
+                canvas.drawBitmap(scaledFrame, 0f, 0f, null)
+                Log.d("AppViewModel", "Screenshot captured using current ExoPlayer frame")
+                return bitmap
+            }
+            
+            // Fallback: Try to find video sources and extract frames using MediaMetadataRetriever
+            val videoFrames = findAndExtractVideoFrames(view)
+            
+            if (videoFrames.isNotEmpty() && videoFrames.any { it != null && !it.isRecycled }) {
+                // If we found valid video frames, draw the first one
+                val validFrame = videoFrames.firstOrNull { it != null && !it.isRecycled }
+                if (validFrame != null) {
+                    // Scale the frame to fit the canvas if needed
+                    val scaledFrame = if (validFrame.width != view.width || validFrame.height != view.height) {
+                        Bitmap.createScaledBitmap(validFrame, view.width, view.height, true)
+                    } else {
+                        validFrame
+                    }
+                    canvas.drawBitmap(scaledFrame, 0f, 0f, null)
+                    Log.d("AppViewModel", "Screenshot captured using video frame extraction")
+                } else {
+                    throw Exception("No valid video frames found")
+                }
+            } else {
+                throw Exception("No video frames found")
+            }
+        } catch (e: Exception) {
+            Log.w("AppViewModel", "Video frame extraction failed: ${e.message}, trying direct view capture")
+            // Try a different approach - capture the view directly with better error handling
+            try {
+                // Force a layout pass to ensure content is rendered
+                view.measure(
+                    View.MeasureSpec.makeMeasureSpec(view.width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(view.height, View.MeasureSpec.EXACTLY)
+                )
+                view.layout(0, 0, view.width, view.height)
+                
+                // Try to draw with different layer types
+                val originalLayerType = view.layerType
+                try {
+                    view.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                    view.draw(canvas)
+                } catch (e2: Exception) {
+                    Log.w("AppViewModel", "Software layer failed: ${e2.message}, trying hardware layer")
+                    view.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                    view.draw(canvas)
+                } finally {
+                    view.setLayerType(originalLayerType, null)
+                }
+                
+                Log.d("AppViewModel", "Screenshot captured using direct view capture")
+            } catch (e2: Exception) {
+                Log.w("AppViewModel", "Direct view capture also failed: ${e2.message}, using blank screenshot")
+                // If even direct capture fails, just return the black background
+            }
+        }
+        
+        return bitmap
+    }
+
+    /**
+     * Tries to get the current video frame directly from ExoPlayer
+     * This is more reliable than MediaMetadataRetriever for current playback
+     */
+    private fun getCurrentVideoFrameFromExoPlayer(view: View): Bitmap? {
+        when (view) {
+            is androidx.media3.ui.PlayerView -> {
+                val player = view.player
+                if (player is androidx.media3.exoplayer.ExoPlayer) {
+                    try {
+                        // Get current video URL and playback position
+                        val currentMediaItem = player.currentMediaItem
+                        if (currentMediaItem != null) {
+                            val uri = currentMediaItem.mediaId ?: currentMediaItem.localConfiguration?.uri?.toString()
+                            if (uri != null && (uri.startsWith("http") || uri.startsWith("file"))) {
+                                val currentPosition = player.currentPosition
+                                Log.d("AppViewModel", "Found ExoPlayer with current position: $currentPosition ms")
+                                
+                                // Use MediaMetadataRetriever to get frame at current position
+                                val retriever = MediaMetadataRetriever()
+                                retriever.setDataSource(uri)
+                                
+                                // Get frame at current playback time
+                                val frame = retriever.getFrameAtTime(currentPosition * 1000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                retriever.release()
+                                
+                                if (frame != null) {
+                                    Log.d("AppViewModel", "Successfully extracted current video frame at position $currentPosition")
+                                    return frame.ensureSoftwareBitmap()
+                                }
+                            }
+                        }
+                        return null
+                    } catch (e: Exception) {
+                        Log.w("AppViewModel", "Error getting ExoPlayer frame: ${e.message}")
+                    }
+                }
+            }
+            is ViewGroup -> {
+                // Recursively search child views
+                for (i in 0 until view.childCount) {
+                    val frame = getCurrentVideoFrameFromExoPlayer(view.getChildAt(i))
+                    if (frame != null) return frame
+                }
+            }
+        }
+        return null
+    }
+
+    /**
+     * Uses MediaMetadataRetriever to extract video frames from video files
+     * This is often more reliable than trying to capture from video players
+     */
+    private fun findAndExtractVideoFrames(view: View): List<Bitmap?> {
+        val frames = mutableListOf<Bitmap?>()
+        
+        // Find video URLs in the view hierarchy
+        val videoUrls = findVideoUrls(view).toMutableList()
+        
+        if (videoUrls.isEmpty()) {
+            Log.d("AppViewModel", "No video URLs found, trying to get current playing video from ExoPlayer")
+            // Try to get current playing video from ExoPlayer instances
+            val currentVideoUrl = getCurrentPlayingVideoUrl(view)
+            if (currentVideoUrl != null) {
+                videoUrls.add(currentVideoUrl)
+            }
+        }
+        
+        videoUrls.forEach { url ->
+            try {
+                val retriever = MediaMetadataRetriever()
+                retriever.setDataSource(url)
+                
+                // Try to get frame at current playback time first, then fallback to beginning
+                var frame = retriever.getFrameAtTime(-1, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) // Current time
+                if (frame == null) {
+                    // Fallback to beginning of video
+                    frame = retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                }
+                
+                if (frame != null) {
+                    Log.d("AppViewModel", "Successfully extracted video frame from: $url")
+                    // Convert hardware bitmap to software-compatible format
+                    val softwareFrame = frame.ensureSoftwareBitmap()
+                    frames.add(softwareFrame)
+                } else {
+                    Log.w("AppViewModel", "Failed to extract frame from video: $url")
+                }
+                
+                retriever.release()
+            } catch (e: Exception) {
+                Log.w("AppViewModel", "Error extracting video frame from $url: ${e.message}")
+            }
+        }
+        
+        return frames
+    }
+
+    /**
+     * Gets the current playing video URL from ExoPlayer instances
+     */
+    private fun getCurrentPlayingVideoUrl(view: View): String? {
+        when (view) {
+            is androidx.media3.ui.PlayerView -> {
+                val player = view.player
+                if (player is androidx.media3.exoplayer.ExoPlayer) {
+                    try {
+                        val currentMediaItem = player.currentMediaItem
+                        if (currentMediaItem != null) {
+                            // Try to get the URI from the media item
+                            val uri = currentMediaItem.mediaId ?: currentMediaItem.localConfiguration?.uri?.toString()
+                            if (uri != null && (uri.startsWith("http") || uri.startsWith("file"))) {
+                                Log.d("AppViewModel", "Found current playing video URL: $uri")
+                                return uri
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.w("AppViewModel", "Error getting current video URL: ${e.message}")
+                    }
+                }
+            }
+            is ViewGroup -> {
+                // Recursively search child views
+                for (i in 0 until view.childCount) {
+                    val url = getCurrentPlayingVideoUrl(view.getChildAt(i))
+                    if (url != null) return url
+                }
+            }
+        }
+        return null
+    }
+
+    /**
+     * Recursively searches the view hierarchy for video URLs
+     */
+    private fun findVideoUrls(view: View): List<String> {
+        val urls = mutableListOf<String>()
+        
+        when (view) {
+            is androidx.media3.ui.PlayerView -> {
+                val player = view.player
+                if (player is androidx.media3.exoplayer.ExoPlayer) {
+                    try {
+                        val currentMediaItem = player.currentMediaItem
+                        if (currentMediaItem != null) {
+                            // Try to get the URI from the media item
+                            val uri = currentMediaItem.mediaId ?: currentMediaItem.localConfiguration?.uri?.toString()
+                            if (uri != null && (uri.startsWith("http") || uri.startsWith("file"))) {
+                                urls.add(uri)
+                                Log.d("AppViewModel", "Found ExoPlayer video URL: $uri")
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.w("AppViewModel", "Error getting ExoPlayer URL: ${e.message}")
+                    }
+                }
+            }
+            is android.widget.VideoView -> {
+                try {
+                    // VideoView doesn't have a direct videoPath property, we need to check differently
+                    // For now, we'll skip VideoView URL extraction as it's complex
+                    Log.d("AppViewModel", "Found VideoView but skipping URL extraction (not directly accessible)")
+                } catch (e: Exception) {
+                    Log.w("AppViewModel", "Error getting VideoView URL: ${e.message}")
+                }
+            }
+            is ViewGroup -> {
+                // Recursively search child views
+                for (i in 0 until view.childCount) {
+                    urls.addAll(findVideoUrls(view.getChildAt(i)))
+                }
+            }
+        }
+        
+        return urls
+    }
+
+    /**
+     * Recursively searches the view hierarchy for ExoPlayer instances and extracts video frames
+     */
+    private fun findAndExtractExoPlayerFrames(view: View): List<Bitmap?> {
+        val frames = mutableListOf<Bitmap?>()
+        
+        when (view) {
+            is androidx.media3.ui.PlayerView -> {
+                // Try to extract frame from ExoPlayer
+                val player = view.player
+                if (player is androidx.media3.exoplayer.ExoPlayer) {
+                    try {
+                        // This is a simplified approach - in practice, you might need to use
+                        // VideoFrameMetadataListener or other ExoPlayer APIs to get actual video frames
+                        Log.d("AppViewModel", "Found ExoPlayer, attempting frame extraction")
+                        // For now, we'll just draw the PlayerView normally
+                        frames.add(null) // Placeholder - actual implementation would extract frame
+                    } catch (e: Exception) {
+                        Log.w("AppViewModel", "Failed to extract ExoPlayer frame: ${e.message}")
+                    }
+                }
+            }
+            is android.widget.VideoView -> {
+                // For VideoView, we can try to get the current frame
+                try {
+                    Log.d("AppViewModel", "Found VideoView, attempting frame extraction")
+                    // VideoView doesn't provide direct frame access, so we'll draw it normally
+                    frames.add(null) // Placeholder
+                } catch (e: Exception) {
+                    Log.w("AppViewModel", "Failed to extract VideoView frame: ${e.message}")
+                }
+            }
+            is ViewGroup -> {
+                // Recursively search child views
+                for (i in 0 until view.childCount) {
+                    frames.addAll(findAndExtractExoPlayerFrames(view.getChildAt(i)))
+                }
+            }
+        }
+        
+        return frames
+    }
+    fun captureScreenBase(activity: Activity): Bitmap {
+        val rootView = activity.window.decorView.rootView
+        val bitmap = Bitmap.createBitmap(
+            rootView.width,
+            rootView.height,
+            Bitmap.Config.ARGB_8888
+        )
+        val canvas = Canvas(bitmap)
+        rootView.draw(canvas)
+        return bitmap
+    }
+
+/*    fun uploadScreenShotFile( organizationId: String,
                               deviceId: String,
                               bucket: String,
                               view: View) {
          viewModelScope.launch {
             try {
                 if (!isInternetConnected()) {
-                    Log.w("AppViewModel", "No internet connection available, skipping screenshot upload")
-                    _uiState.update { it.copy(error = "No internet connection. Please check your network and try again.") }
+                    Log.w("AppViewModel", "Otp internet connection available, skipping login attempt")
+                    _uiState.update { it.copy(error = "Otp No internet connection. Please check your network and try again.") }
                     return@launch
                 }
 
-                Log.d("AppViewModel", "📸 Starting screenshot capture...")
-                Log.d("AppViewModel", "View dimensions: ${view.width}x${view.height}")
+                // Take screenshot using a method that works with video content
+                Log.d("AppViewModel", "Starting screenshot capture - view dimensions: ${view.width}x${view.height}")
+
+                // Add a small delay to ensure UI is fully rendered before capturing
+                delay(100) // 100ms delay to ensure video frames are rendered
                 
-                // Ensure view is laid out and visible
-                if (view.width <= 0 || view.height <= 0) {
-                    Log.w("AppViewModel", "View not properly laid out, waiting...")
-                    delay(500) // Wait for layout
-                }
+                val bitmap = captureUsingViewDraw(view)
 
-                // Additional delay to ensure content is fully rendered
-                // This is especially important for videos, images, and WebViews
-                Log.d("AppViewModel", "Waiting for content to fully render...")
-                delay(1000) // Give extra time for complex content to render
-
-                // Force a layout pass to ensure all content is properly rendered
-                forceViewLayout(view)
-
-                // Use enhanced screenshot capture that handles WebViews and complex content
-                val bitmap = captureEnhancedScreenshot(view)
-
-                if (bitmap == null) {
-                    Log.e("AppViewModel", "Failed to capture screenshot")
+                // Validate the bitmap before proceeding
+                if (bitmap == null || bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) {
+                    Log.e("AppViewModel", "Screenshot capture failed - invalid bitmap")
                     return@launch
                 }
-
-                Log.d("AppViewModel", "📸 Screenshot captured: ${bitmap.width}x${bitmap.height}")
                 
-                // Ensure software-compatible bitmap before compress
+                // Check if bitmap is blank (all black or all white)
+                if (isBitmapBlank(bitmap)) {
+                    Log.w("AppViewModel", "Screenshot appears to be blank, retrying with different method...")
+                    // Try a different capture method
+                    val retryBitmap = captureUsingViewDraw(view)
+                    if (!isBitmapBlank(retryBitmap)) {
+                        Log.d("AppViewModel", "Retry successful - using fallback method")
+                        return@launch // Use the retry bitmap
+                    }
+                }
+                
+                Log.d("AppViewModel", "Screenshot captured successfully - bitmap dimensions: ${bitmap.width}x${bitmap.height}, config: ${bitmap.config}")
+
+                // ✅ Ensure software-compatible bitmap before compress
                 val safeBitmap = bitmap.ensureSoftwareBitmap()
                 
-                // Validate bitmap content
-                if (isBitmapBlank(safeBitmap)) {
-                    Log.w("AppViewModel", "Screenshot appears to be blank, retrying with alternative method...")
-                    val retryBitmap = captureScreenshotWithDraw(view)
-                    if (retryBitmap != null && !isBitmapBlank(retryBitmap)) {
-                        retryBitmap.recycle() // Clean up
-                        return@launch
-                    }
-                    Log.e("AppViewModel", "All screenshot methods failed to capture content")
+                // Additional validation
+                if (safeBitmap == null || safeBitmap.isRecycled) {
+                    Log.e("AppViewModel", "Screenshot processing failed - invalid safe bitmap")
                     return@launch
                 }
 
-                // Convert to byte array with high quality
+                // Convert to byte array
                 val outputStream = ByteArrayOutputStream()
-                val success = safeBitmap.compress(Bitmap.CompressFormat.PNG, 100, outputStream)
+                safeBitmap.compress(Bitmap.CompressFormat.PNG, 100, outputStream)
+                val byteArray = outputStream.toByteArray()
                 
-                if (!success) {
-                    Log.e("AppViewModel", "Failed to compress bitmap")
+                // Validate byte array
+                if (byteArray.isEmpty()) {
+                    Log.e("AppViewModel", "Screenshot compression failed - empty byte array")
                     return@launch
                 }
                 
-                val byteArray = outputStream.toByteArray()
-                Log.d("AppViewModel", "📸 Screenshot compressed: ${byteArray.size} bytes")
+                Log.d("AppViewModel", "Screenshot processed successfully - size: ${byteArray.size} bytes")
 
                 // Build upload path
                 val fileName = "screenshot_${System.currentTimeMillis()}.png"
                 val path = "$organizationId/$deviceId/$fileName"
-                Log.d("AppViewModel", "📤 Uploading file to path: $path")
+                Log.d("AppViewModel", "Uploading screenshot to path: $path")
 
                 val result = authUseCase.uploadFile(bucket, path, byteArray)
                 result.fold(
                     onSuccess = { result ->
                         Log.d("AppViewModel", "🎉 Screenshot uploaded successfully!")
-                        Log.d("AppViewModel", "📤 Upload result: $result")
+                        Log.d("AppViewModel", "🎉 Upload result: $result")
                     },
                     onFailure = { exception ->
                         exception.printStackTrace()
-                        Log.e("AppViewModel", "❌ Failed to upload screenshot: ${exception.message}", exception)
+                        Log.e("AppViewModel", "Failed to upload screenshot: ${exception.message}", exception)
                     }
                 )
-                
-                // Clean up
-                safeBitmap.recycle()
-                bitmap.recycle()
-                
-            } catch (e: Exception) {
-                Log.e("AppViewModel", "❌ Error in screenshot capture: ${e.message}", e)
+            }
+            catch (e: Exception){
                 e.printStackTrace()
             }
         }
-    }
+    }*/
+fun uploadScreenShotFileBitmap( organizationId: String,
+                          deviceId: String,
+                          bucket: String,
+                          bitmap: Bitmap) {
+    viewModelScope.launch {
+        try {
+            if (!isInternetConnected()) {
+                Log.w("AppViewModel", "Otp internet connection available, skipping login attempt")
+                _uiState.update { it.copy(error = "Otp No internet connection. Please check your network and try again.") }
+                return@launch
+            }
 
-    /**
-     * Captures screenshot using PixelCopy (API 26+) for better quality
-     */
-    @androidx.annotation.RequiresApi(android.os.Build.VERSION_CODES.O)
-    private suspend fun captureScreenshotWithPixelCopy(view: View): Bitmap? {
-        return try {
-            val activity = view.context as? Activity ?: return null
-            val window = activity.window ?: return null
-            
-            val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-            
-            val location = IntArray(2)
-            view.getLocationInWindow(location)
-            
-            val rect = android.graphics.Rect(
-                location[0], 
-                location[1], 
-                location[0] + view.width, 
-                location[1] + view.height
-            )
-            
-            val handler = android.os.Handler(android.os.Looper.getMainLooper())
-            
-            // Use PixelCopy for better quality
-            android.view.PixelCopy.request(
-                window,
-                rect,
-                bitmap,
-                { result ->
-                    if (result != android.view.PixelCopy.SUCCESS) {
-                        Log.w("AppViewModel", "PixelCopy failed with result: $result")
-                    }
-                },
-                handler
-            )
-            
-            // Wait a bit for the copy to complete
-            delay(100)
-            bitmap
-        } catch (e: Exception) {
-            Log.e("AppViewModel", "PixelCopy failed: ${e.message}", e)
-            null
-        }
-    }
+            if (bitmap != null) {
+                // save or upload bitmap
+                // example: saveBitmapToPictures(activity, bitmap)
 
-    /**
-     * Captures screenshot using traditional View.draw() method
-     */
-    private fun captureScreenshotWithDraw(view: View): Bitmap? {
-        return try {
-            // Ensure view is properly laid out
-            view.measure(
-                View.MeasureSpec.makeMeasureSpec(view.width, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(view.height, View.MeasureSpec.EXACTLY)
-            )
-            view.layout(0, 0, view.width, view.height)
-            
-            val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-            val canvas = android.graphics.Canvas(bitmap)
-            
-            // Set background to ensure we capture something
-            canvas.drawColor(android.graphics.Color.BLACK)
-            
-            // Draw the view
-            view.draw(canvas)
-            
-            bitmap
-        } catch (e: Exception) {
-            Log.e("AppViewModel", "View.draw() capture failed: ${e.message}", e)
-            null
-        }
-    }
 
-    /**
-     * Checks if a bitmap is essentially blank (all pixels are the same color)
-     */
-    private fun isBitmapBlank(bitmap: Bitmap): Boolean {
-        if (bitmap.isRecycled) return true
-        
-        return try {
-            val width = bitmap.width
-            val height = bitmap.height
-            
-            if (width <= 0 || height <= 0) return true
-            
-            // Sample a few pixels to check if they're all the same
-            val sampleSize = minOf(width, height, 10)
-            val stepX = width / sampleSize
-            val stepY = height / sampleSize
-            
-            val firstPixel = bitmap.getPixel(0, 0)
-            
-            for (i in 0 until sampleSize) {
-                for (j in 0 until sampleSize) {
-                    val x = minOf(i * stepX, width - 1)
-                    val y = minOf(j * stepY, height - 1)
-                    val pixel = bitmap.getPixel(x, y)
-                    if (pixel != firstPixel) {
-                        return false // Found different pixel, not blank
-                    }
+                // ✅ Ensure software-compatible bitmap before compress
+                val safeBitmap = bitmap.ensureSoftwareBitmap()
+
+                // Additional validation
+                if (safeBitmap == null || safeBitmap.isRecycled) {
+                    Log.e("AppViewModel", "Screenshot processing failed - invalid safe bitmap")
+                    return@launch
                 }
-            }
-            
-            true // All sampled pixels are the same
-        } catch (e: Exception) {
-            Log.e("AppViewModel", "Error checking if bitmap is blank: ${e.message}", e)
-            true // Assume blank on error
-        }
-    }
 
-    /**
-     * Enhanced screenshot capture that handles WebViews, videos, and other complex content
-     */
-    private suspend fun captureEnhancedScreenshot(view: View): Bitmap? {
-        return try {
-            Log.d("AppViewModel", "📸 Starting enhanced screenshot capture...")
-            
-            // First try to find and capture WebViews specifically
-            val webViewBitmap = captureWebViewScreenshots(view)
-            if (webViewBitmap != null && !isBitmapBlank(webViewBitmap)) {
-                Log.d("AppViewModel", "📸 Captured WebView content successfully")
-                return webViewBitmap
-            }
+                // Convert to byte array
+                val outputStream = ByteArrayOutputStream()
+                safeBitmap.compress(Bitmap.CompressFormat.PNG, 100, outputStream)
+                val byteArray = outputStream.toByteArray()
 
-            // Try to capture video content specifically
-            val videoBitmap = captureVideoScreenshots(view)
-            if (videoBitmap != null && !isBitmapBlank(videoBitmap)) {
-                Log.d("AppViewModel", "📸 Captured video content successfully")
-                return videoBitmap
-            }
-
-            // If no special content found, try regular methods
-            val regularBitmap = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-                captureScreenshotWithPixelCopy(view)
-            } else {
-                captureScreenshotWithDraw(view)
-            }
-
-            regularBitmap
-        } catch (e: Exception) {
-            Log.e("AppViewModel", "Enhanced screenshot capture failed: ${e.message}", e)
-            null
-        }
-    }
-
-    /**
-     * Specifically captures video player content
-     */
-    private fun captureVideoScreenshots(view: View): Bitmap? {
-        return try {
-            val playerViews = findPlayerViewsInView(view)
-            if (playerViews.isEmpty()) {
-                Log.d("AppViewModel", "No video players found in view hierarchy")
-                return null
-            }
-
-            Log.d("AppViewModel", "Found ${playerViews.size} video player(s), capturing...")
-            
-            // Use the first visible PlayerView
-            val playerView = playerViews.firstOrNull { it.visibility == View.VISIBLE }
-            if (playerView == null) {
-                Log.w("AppViewModel", "No visible video player found")
-                return null
-            }
-
-            // Try to capture the video player content
-            val bitmap = Bitmap.createBitmap(
-                playerView.width, 
-                playerView.height, 
-                Bitmap.Config.ARGB_8888
-            )
-            val canvas = android.graphics.Canvas(bitmap)
-            canvas.drawColor(android.graphics.Color.BLACK) // Black background for video
-            playerView.draw(canvas)
-            
-            Log.d("AppViewModel", "📸 Video player captured: ${bitmap.width}x${bitmap.height}")
-            return bitmap
-        } catch (e: Exception) {
-            Log.e("AppViewModel", "Video capture failed: ${e.message}", e)
-            null
-        }
-    }
-
-    /**
-     * Recursively finds all PlayerView instances in the view hierarchy
-     */
-    private fun findPlayerViewsInView(view: View): List<androidx.media3.ui.PlayerView> {
-        val playerViews = mutableListOf<androidx.media3.ui.PlayerView>()
-        
-        fun findPlayerViewsRecursive(v: View) {
-            if (v is androidx.media3.ui.PlayerView) {
-                playerViews.add(v)
-            } else if (v is android.view.ViewGroup) {
-                for (i in 0 until v.childCount) {
-                    findPlayerViewsRecursive(v.getChildAt(i))
+                // Validate byte array
+                if (byteArray.isEmpty()) {
+                    Log.e("AppViewModel", "Screenshot compression failed - empty byte array")
+                    return@launch
                 }
-            }
-        }
-        
-        findPlayerViewsRecursive(view)
-        return playerViews
-    }
 
-    /**
-     * Specifically captures WebView content using WebView.capturePicture()
-     */
-    private fun captureWebViewScreenshots(view: View): Bitmap? {
-        return try {
-            val webViews = findWebViewsInView(view)
-            if (webViews.isEmpty()) {
-                Log.d("AppViewModel", "No WebViews found in view hierarchy")
-                return null
-            }
+                Log.d("AppViewModel", "Screenshot processed successfully - size: ${byteArray.size} bytes")
 
-            Log.d("AppViewModel", "Found ${webViews.size} WebView(s), capturing...")
-            
-            // Use the first visible WebView
-            val webView = webViews.firstOrNull { it.visibility == View.VISIBLE }
-            if (webView == null) {
-                Log.w("AppViewModel", "No visible WebView found")
-                return null
-            }
+                // Build upload path
+                val fileName = "screenshot_${System.currentTimeMillis()}.png"
+                val path = "$organizationId/$deviceId/$fileName"
+                Log.d("AppViewModel", "Uploading screenshot to path: $path")
 
-            // Method 1: Try capturePicture (deprecated but still works)
-            val picture = webView.capturePicture()
-            if (picture != null && picture.width > 0 && picture.height > 0) {
-                val bitmap = Bitmap.createBitmap(
-                    picture.width, 
-                    picture.height, 
-                    Bitmap.Config.ARGB_8888
+                val result = authUseCase.uploadFile(bucket, path, byteArray)
+                result.fold(
+                    onSuccess = { result ->
+                        Log.d("AppViewModel", "🎉 Screenshot uploaded successfully!")
+                        Log.d("AppViewModel", "🎉 Upload result: $result")
+                    },
+                    onFailure = { exception ->
+                        exception.printStackTrace()
+                        Log.e("AppViewModel", "Failed to upload screenshot: ${exception.message}", exception)
+                    }
                 )
-                val canvas = android.graphics.Canvas(bitmap)
-                canvas.drawColor(android.graphics.Color.WHITE) // White background
-                picture.draw(canvas)
-                Log.d("AppViewModel", "📸 WebView captured using capturePicture: ${bitmap.width}x${bitmap.height}")
-                return bitmap
+
+            }
+            else{
+                println("capturing screen shots issue..")
             }
 
-            // Method 2: Try using WebView's built-in screenshot (API 28+)
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-                val bitmap = webView.capturePicture()?.let { picture ->
-                    Bitmap.createBitmap(picture.width, picture.height, Bitmap.Config.ARGB_8888)
+        }
+        catch (e: Exception){
+            e.printStackTrace()
+        }
+    }
+}
+
+/*    fun uploadScreenShotFile( organizationId: String,
+                              deviceId: String,
+                              bucket: String,
+                              activity: Activity) {
+        viewModelScope.launch {
+            try {
+                if (!isInternetConnected()) {
+                    Log.w("AppViewModel", "Otp internet connection available, skipping login attempt")
+                    _uiState.update { it.copy(error = "Otp No internet connection. Please check your network and try again.") }
+                    return@launch
                 }
+                val bitmap = captureComposeRoot(activity)
                 if (bitmap != null) {
-                    val canvas = android.graphics.Canvas(bitmap)
-                    canvas.drawColor(android.graphics.Color.WHITE)
-                    webView.draw(canvas)
-                    Log.d("AppViewModel", "📸 WebView captured using draw: ${bitmap.width}x${bitmap.height}")
-                    return bitmap
-                }
-            }
+                    // save or upload bitmap
+                    // example: saveBitmapToPictures(activity, bitmap)
 
-            null
-        } catch (e: Exception) {
-            Log.e("AppViewModel", "WebView capture failed: ${e.message}", e)
-            null
-        }
-    }
 
-    /**
-     * Recursively finds all WebViews in the view hierarchy
-     */
-    private fun findWebViewsInView(view: View): List<android.webkit.WebView> {
-        val webViews = mutableListOf<android.webkit.WebView>()
-        
-        fun findWebViewsRecursive(v: View) {
-            if (v is android.webkit.WebView) {
-                webViews.add(v)
-            } else if (v is android.view.ViewGroup) {
-                for (i in 0 until v.childCount) {
-                    findWebViewsRecursive(v.getChildAt(i))
-                }
-            }
-        }
-        
-        findWebViewsRecursive(view)
-        return webViews
-    }
+                    // ✅ Ensure software-compatible bitmap before compress
+                    val safeBitmap = bitmap.ensureSoftwareBitmap()
 
-    /**
-     * Forces a layout pass on the view and all its children
-     * This ensures that all content is properly rendered before taking a screenshot
-     */
-    private fun forceViewLayout(view: View) {
-        try {
-            Log.d("AppViewModel", "🔄 Forcing layout pass on view hierarchy...")
-            
-            // Force measure and layout on the root view
-            view.measure(
-                View.MeasureSpec.makeMeasureSpec(view.width, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(view.height, View.MeasureSpec.EXACTLY)
-            )
-            view.layout(0, 0, view.width, view.height)
-            
-            // Force layout on all child views recursively
-            forceLayoutRecursive(view)
-            
-            Log.d("AppViewModel", "✅ Layout pass completed")
-        } catch (e: Exception) {
-            Log.e("AppViewModel", "Error forcing layout: ${e.message}", e)
-        }
-    }
+                    // Additional validation
+                    if (safeBitmap == null || safeBitmap.isRecycled) {
+                        Log.e("AppViewModel", "Screenshot processing failed - invalid safe bitmap")
+                        return@launch
+                    }
 
-    /**
-     * Recursively forces layout on all child views
-     */
-    private fun forceLayoutRecursive(view: View) {
-        try {
-            if (view is android.view.ViewGroup) {
-                for (i in 0 until view.childCount) {
-                    val child = view.getChildAt(i)
-                    child.measure(
-                        View.MeasureSpec.makeMeasureSpec(child.width, View.MeasureSpec.EXACTLY),
-                        View.MeasureSpec.makeMeasureSpec(child.height, View.MeasureSpec.EXACTLY)
+                    // Convert to byte array
+                    val outputStream = ByteArrayOutputStream()
+                    safeBitmap.compress(Bitmap.CompressFormat.PNG, 100, outputStream)
+                    val byteArray = outputStream.toByteArray()
+
+                    // Validate byte array
+                    if (byteArray.isEmpty()) {
+                        Log.e("AppViewModel", "Screenshot compression failed - empty byte array")
+                        return@launch
+                    }
+
+                    Log.d("AppViewModel", "Screenshot processed successfully - size: ${byteArray.size} bytes")
+
+                    // Build upload path
+                    val fileName = "screenshot_${System.currentTimeMillis()}.png"
+                    val path = "$organizationId/$deviceId/$fileName"
+                    Log.d("AppViewModel", "Uploading screenshot to path: $path")
+
+                    val result = authUseCase.uploadFile(bucket, path, byteArray)
+                    result.fold(
+                        onSuccess = { result ->
+                            Log.d("AppViewModel", "🎉 Screenshot uploaded successfully!")
+                            Log.d("AppViewModel", "🎉 Upload result: $result")
+                        },
+                        onFailure = { exception ->
+                            exception.printStackTrace()
+                            Log.e("AppViewModel", "Failed to upload screenshot: ${exception.message}", exception)
+                        }
                     )
-                    child.layout(0, 0, child.width, child.height)
-                    forceLayoutRecursive(child)
+
                 }
+                else{
+                    println("capturing screen shots issue..")
+                }
+
+              }
+            catch (e: Exception){
+                e.printStackTrace()
             }
-        } catch (e: Exception) {
-            Log.e("AppViewModel", "Error forcing child layout: ${e.message}", e)
         }
-    }
-
-
+    }*/
     fun getAlreadyPairedOtpData(context:Context,deviceId: String){
         viewModelScope.launch {
             try {
@@ -1013,11 +1298,18 @@ class AppViewModel @Inject constructor(
 
 
                     // Filter for our specific device in the app layer
-                    _uiState.update { it.copy(
-                        screenCaptureInfo = screenCaptureInfo,
-                        // You can add more device-related state updates here
-                    ) }
+                    if (screenCaptureInfo!==null){
 
+                        _uiState.update { it.copy(actionReq = screenCaptureInfo.action,
+                            actionReqId = System.currentTimeMillis()) }
+                        /*if (screenCaptureInfo?.action== ScreenCapture.Capture.toString()){
+                            // Take screenshot
+                            Log.d("PlaylistModeScreen", "Screenshot requested - taking screenshot of view with dimensions: ${_uiState.value.activity?.window!!.decorView}x${_uiState.value.activity?.window!!.decorView?.height}")
+                            val organizationID=getOrganizationId(context)
+                            val deviceId=getDeviceId(context)
+                            uploadScreenShotFile(organizationID,deviceId, Constants.bucketDeviceScreenshots,_uiState.value.activity!!)
+                        }*/
+                    }
 
                 }
             } catch (e: Exception) {
@@ -1214,7 +1506,7 @@ class AppViewModel @Inject constructor(
         ) }
 
         // Check if device is paired and navigate accordingly
-        if (updatedDevice.pair!!) {
+        if (updatedDevice.pair) {
             Log.d("AppViewModel", "COLLECT: Device is paired, playlist_id: ${updatedDevice.playlist_id}")
 
             // Check if playlist has been updated by comparing timestamps

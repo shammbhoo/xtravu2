@@ -33,6 +33,7 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.mob.xtravu2.data.model.PlayerContainer
 import com.mob.xtravu2.data.model.PlaylistItem
 import com.mob.xtravu2.data.model.PlaylistItemType
@@ -165,7 +166,10 @@ fun ImagePlayer(
     // Only recreate AsyncImage when URL changes, not on every refresh
     key(item.url) {
         AsyncImage(
-            model = item.url,
+            model = ImageRequest.Builder(LocalContext.current)
+                .data(item.url)
+                .allowHardware(false) // ✅ force ARGB_8888 (software)
+                .build(),
             contentDescription = item.name,
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.FillBounds

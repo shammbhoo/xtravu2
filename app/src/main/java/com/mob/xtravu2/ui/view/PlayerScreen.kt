@@ -72,6 +72,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+
 import com.mob.xtravu2.ui.model.Constants
 import com.mob.xtravu2.ui.model.ScreenCapture
 import com.mob.xtravu2.ui.viewmodel.AppViewModel
@@ -79,6 +80,8 @@ import com.mob.xtravu2.utils.DeviceInfoUtils.toGsonObject
 import com.mob.xtravu2.utils.FileDownloadManager
 import com.mob.xtravu2.utils.ImmersiveModeUtils
 import com.mob.xtravu2.utils.LocationHelper
+
+import com.mob.xtravu2.utils.captureRootViewWithImages
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -117,10 +120,7 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
     var shouldAutoClickSettings by remember { mutableStateOf(false) }
 
     val view = LocalView.current
-
-
-
-    
+    state.activity=activity
     // Function to show settings button temporarily
     fun showSettingsButtonTemporarily() {
         Log.d("PlaylistModeScreen", "showSettingsButtonTemporarily called, current state: $showSettingsButton")
@@ -432,14 +432,20 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
             // This will cause the UI to recompose and show the MultiPlayerContainer
         }
     }
-    LaunchedEffect(state.screenCaptureInfo,state.isAuthenticated) {
-        if (state.screenCaptureInfo!==null && state.isAuthenticated){
-            if (state.screenCaptureInfo?.action== ScreenCapture.Capture.toString()){
-                // Take screenshot
-                val organizationID=viewModel.getOrganizationId(context)
-                val deviceId=viewModel.getDeviceId(context)
-                viewModel.uploadScreenShotFile(organizationID,deviceId, Constants.bucketDeviceScreenshots,view)
+
+
+    LaunchedEffect(key1=state.actionReqId,key2=state.isAuthenticated) {
+        if (state.actionReq!=null) {
+            println("state.actionReq::${state.actionReq}")
+            if (state.actionReq == ScreenCapture.Capture.toString()){
+                val bitmap = captureRootViewWithImages(view)
+                if (bitmap != null) {
+                    val organizationID=viewModel.getOrganizationId(context)
+                    val deviceId=viewModel.getDeviceId(context)
+                    viewModel.uploadScreenShotFileBitmap(organizationID,deviceId, Constants.bucketDeviceScreenshots,bitmap)
+                }
             }
+
         }
     }
 

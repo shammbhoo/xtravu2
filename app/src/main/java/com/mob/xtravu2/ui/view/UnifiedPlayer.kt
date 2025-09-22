@@ -54,9 +54,6 @@ fun UnifiedPlayer(
     var isItemReady by remember { mutableStateOf(false) }
     var showContent by remember { mutableStateOf(false) }
     var previousItem by remember { mutableStateOf<PlaylistItem?>(null) }
-    var videoStartTime by remember { mutableStateOf(0L) }
-    var videoLoopCount by remember { mutableStateOf(0) }
-    var durationTimer by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     val imageLoader = remember { coil.ImageLoader(context) }
     val webViewCache = remember { mutableMapOf<Int, WebView>() }
@@ -94,36 +91,17 @@ fun UnifiedPlayer(
         showContent = false
         println("🎯 Displaying item: ${item.name} (${item.type}) at index $currentIndex")
         
-        // Special handling for single item reload
-        if (playlist.size == 1 && playTrigger > 1) {
-            println("🔄 Single item reload detected - playTrigger: $playTrigger")
-        }
-        
         // For WebViews, always create fresh instances to ensure content updates
         if (item.type?.toPlaylistItemType() == PlaylistItemType.WEBPAGE || 
             item.type?.toPlaylistItemType() == PlaylistItemType.HTMLPACKAGE) {
             // Clear WebView cache to force fresh loading
-            webViewCache.values.forEach { 
-                it.stopLoading()
-                it.clearCache(true)
-                it.clearHistory()
-                it.destroy() 
-            }
+            webViewCache.values.forEach { it.destroy() }
             webViewCache.clear()
             println("🌐 Cleared WebView cache for fresh content loading")
-            
-            // For single items, ensure we force a complete refresh
-            if (playlist.size == 1) {
-                println("🌐 Single item WebView - forcing complete refresh")
-            }
         } else {
             // Clean up old WebViews to prevent conflicts
             webViewCache.keys.filter { it != currentIndex }.forEach { index ->
-                webViewCache[index]?.let { webView ->
-                    webView.stopLoading()
-                    webView.clearCache(true)
-                    webView.destroy()
-                }
+                webViewCache[index]?.destroy()
                 webViewCache.remove(index)
             }
         }
@@ -132,8 +110,6 @@ fun UnifiedPlayer(
             PlaylistItemType.VIDEO -> {
                 println("🎥 Starting video: ${item.name} with duration: ${item.duration}")
                 isVideoPlaying = true
-                videoStartTime = System.currentTimeMillis()
-                videoLoopCount = 0
                 
                 // Always use the main exoPlayer for simplicity
                 val mediaItem = MediaItem.Builder()
@@ -145,18 +121,18 @@ fun UnifiedPlayer(
                 exoPlayer.play()
                 // showContent will be set when video actually starts playing
                 
-                // Start duration timer if specified
+                // Handle video duration - only if duration is specified and shorter than video length
                 val durationMs = (item.duration?.toDoubleOrNull() ?: 0.0) * 1000
                 if (durationMs > 0) {
-                    println("🎥 Starting duration timer: ${durationMs}ms")
-                    durationTimer?.cancel()
-                    durationTimer = scope.launch {
-                        delay(durationMs.toLong())
-                        if (isVideoPlaying) {
-                            println("🎥 Duration timer reached, calling onPlayNext")
-                            isVideoPlaying = false
-                            onPlayNext()
-                        }
+                    println("🎥 Setting custom duration timer: ${durationMs}ms")
+                    delay(durationMs.toLong())
+                    if (isVideoPlaying) {
+                        println("🎥 Custom duration reached, calling onPlayNext")
+                        isVideoPlaying = false
+                        onPlayNext()
+                        println("🎥 onPlayNext called successfully")
+                    } else {
+                        println("🎥 Video is no longer playing, skipping onPlayNext")
                     }
                 } else {
                     println("🎥 No custom duration, letting ExoPlayer handle natural end")
@@ -165,7 +141,6 @@ fun UnifiedPlayer(
             PlaylistItemType.IMAGE -> {
                 println("🖼️ Starting image: ${item.name} with duration: ${item.duration}")
                 isVideoPlaying = false
-                durationTimer?.cancel()
                 exoPlayer.pause()
                 isItemReady = true
                 showContent = true
@@ -177,7 +152,6 @@ fun UnifiedPlayer(
             PlaylistItemType.HTMLPACKAGE -> {
                 println("🌐 Starting webpage: ${item.name} with duration: ${item.duration}")
                 isVideoPlaying = false
-                durationTimer?.cancel()
                 exoPlayer.pause()
                 isItemReady = true
                 showContent = true
@@ -188,7 +162,6 @@ fun UnifiedPlayer(
             else -> {
                 println("❓ Unknown type: ${item.type} for item: ${item.name}")
                 isVideoPlaying = false
-                durationTimer?.cancel()
                 exoPlayer.pause()
                 isItemReady = true
                 showContent = true
@@ -204,28 +177,10 @@ fun UnifiedPlayer(
             override fun onPlaybackStateChanged(state: Int) {
                 println("🎥 Playback state changed: $state, isVideoPlaying: $isVideoPlaying")
                 if (state == Player.STATE_ENDED && isVideoPlaying) {
-                    val currentTime = System.currentTimeMillis()
-                    val itemDurationMs = (currentItem?.duration?.toDoubleOrNull() ?: 0.0) * 1000
-                    val elapsedTime = currentTime - videoStartTime
-                    
-                    println("🎥 Video ended naturally - Elapsed: ${elapsedTime}ms, Item duration: ${itemDurationMs}ms")
-                    
-                    if (itemDurationMs > 0 && elapsedTime < itemDurationMs) {
-                        // Video ended before item duration - restart the video
-                        videoLoopCount++
-                        println("🎥 Video looping (attempt $videoLoopCount) - restarting video")
-                        exoPlayer.seekTo(0)
-                        exoPlayer.play()
-                    } else if (itemDurationMs == 0.0) {
-                        // No custom duration - move to next item when video ends naturally
-                        println("🎥 Video ended naturally (no custom duration), calling onPlayNext")
-                        isVideoPlaying = false
-                        durationTimer?.cancel()
-                        onPlayNext()
-                        println("🎥 onPlayNext called from ExoPlayer listener")
-                    }
-                    // If itemDurationMs > 0 and elapsedTime >= itemDurationMs, 
-                    // the duration timer will handle onPlayNext()
+                    println("🎥 Video ended naturally, calling onPlayNext")
+                    isVideoPlaying = false
+                    onPlayNext()
+                    println("🎥 onPlayNext called from ExoPlayer listener")
                 }
             }
             
@@ -249,14 +204,9 @@ fun UnifiedPlayer(
         onDispose {
             exoPlayer.removeListener(listener)
             exoPlayer.release()
-            durationTimer?.cancel()
 
             // Destroy all WebViews on dispose
-            webViewCache.values.forEach { 
-                it.stopLoading()
-                it.clearCache(true)
-                it.destroy() 
-            }
+            webViewCache.values.forEach { it.destroy() }
             webViewCache.clear()
         }
     }
@@ -339,61 +289,41 @@ fun UnifiedPlayer(
                 println("🌐 Rendering webpage: ${item.name} at index $index with URL: ${item.url}")
                 
                 // Always create fresh WebView to ensure content updates
-                AndroidView(
-                    factory = { ctx ->
-                        WebView(ctx).apply {
-                            settings.apply {
-                                javaScriptEnabled = true
-                                domStorageEnabled = true
-                                loadWithOverviewMode = true
-                                useWideViewPort = true
-                                builtInZoomControls = false
-                                displayZoomControls = false
-                                setSupportZoom(false)
-                                allowFileAccess = true
-                                allowContentAccess = true
-                                mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                                cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE // Force fresh content
-                            }
-                            webViewClient = object : WebViewClient() {
-                                override fun onPageFinished(view: WebView?, url: String?) {
-                                    super.onPageFinished(view, url)
-                                    println("🌐 WebView page loaded successfully: $url")
-                                    // Ensure WebView is visible and bring to front
-                                    view?.visibility = android.view.View.VISIBLE
-                                    view?.bringToFront()
-                                }
-                                override fun onReceivedError(view: WebView?, errorCode: Int, description: String?, failingUrl: String?) {
-                                    super.onReceivedError(view, errorCode, description, failingUrl)
-                                    println("🌐 WebView error: $description for URL: $failingUrl")
-                                }
-                                override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
-                                    super.onPageStarted(view, url, favicon)
-                                    println("🌐 WebView started loading: $url")
-                                }
-                            }
-                            // Ensure WebView is visible from the start
-                            visibility = android.view.View.VISIBLE
-                            alpha = 1.0f
-                            // Load the URL
-                            loadUrl(item.url!!)
-                            println("🌐 Created fresh WebView and loaded URL: ${item.url}")
+                AndroidView(factory = { ctx ->
+                    WebView(ctx).apply {
+                        settings.apply {
+                            javaScriptEnabled = true
+                            domStorageEnabled = true
+                            loadWithOverviewMode = true
+                            useWideViewPort = true
+                            builtInZoomControls = false
+                            displayZoomControls = false
+                            setSupportZoom(false)
+                            allowFileAccess = true
+                            allowContentAccess = true
+                            mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                         }
-                    },
-                    update = { webView ->
-                        // Force reload when the item changes
-                        if (webView.url != item.url) {
-                            println("🌐 WebView URL mismatch, reloading: ${webView.url} -> ${item.url}")
-                            webView.loadUrl(item.url!!)
-                        } else if (playlist.size == 1 && playTrigger > 1) {
-                            // Force reload for single items when playTrigger changes
-                            println("🌐 Single item reload - refreshing WebView content (playTrigger: $playTrigger)")
-                            webView.clearCache(true)
-                            webView.reload()
+                        webViewClient = object : WebViewClient() {
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                super.onPageFinished(view, url)
+                                println("🌐 WebView page loaded successfully: $url")
+                                // Make sure WebView is visible after loading
+                                view?.visibility = android.view.View.VISIBLE
+                            }
+                            override fun onReceivedError(view: WebView?, errorCode: Int, description: String?, failingUrl: String?) {
+                                super.onReceivedError(view, errorCode, description, failingUrl)
+                                println("🌐 WebView error: $description for URL: $failingUrl")
+                            }
+                            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                                super.onPageStarted(view, url, favicon)
+                                println("🌐 WebView started loading: $url")
+                            }
                         }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
+                        visibility = android.view.View.VISIBLE
+                        loadUrl(item.url!!)
+                        println("🌐 Created fresh WebView and loaded URL: ${item.url}")
+                    }
+                }, modifier = Modifier.fillMaxSize())
             }
         }
     }
