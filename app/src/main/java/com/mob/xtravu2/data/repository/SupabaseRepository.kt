@@ -3,6 +3,8 @@ package com.mob.xtravu2.data.repository
 import android.util.Log
 import com.google.gson.Gson
 import com.mob.xtravu2.data.SupabaseConfig
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import com.mob.xtravu2.data.model.DeviceTelemetry
 import com.mob.xtravu2.data.model.Devices
 import com.mob.xtravu2.data.model.GenerateDeviceOtp
@@ -11,6 +13,7 @@ import com.mob.xtravu2.data.model.PlaylistData
 import com.mob.xtravu2.data.model.ScheduleJsonConfig
 import com.mob.xtravu2.data.model.ScreenCaptureInfo
 import com.mob.xtravu2.data.model.UpdateInfo
+import io.github.jan.supabase.exceptions.HttpRequestException
 import io.github.jan.supabase.gotrue.providers.builtin.Email
 import io.github.jan.supabase.gotrue.user.UserInfo
 import io.github.jan.supabase.postgrest.query.Columns
@@ -29,6 +32,11 @@ import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
 import okhttp3.internal.notify
+import org.json.JSONObject
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -137,7 +145,7 @@ class SupabaseRepository @Inject constructor(
             println("✅ Supabase sign in completed")
             
             // Wait a moment for the session to be established
-            kotlinx.coroutines.delay(500)
+            delay(500)
             
             // Try to get access token from Auth
             val token = supabaseConfig.auth.currentAccessTokenOrNull()
@@ -228,7 +236,7 @@ class SupabaseRepository @Inject constructor(
         return try {
             val response = supabaseConfig.database
                 .from("devices")
-                .select(Columns.list("device_id")) {
+                .select() {
                     filter{
                         eq("device_id", deviceId)
                     }
@@ -293,7 +301,7 @@ class SupabaseRepository @Inject constructor(
                 if (attempt < 2) { // Don't sleep on the last attempt
                     val delayMs = (1000L * (1 shl attempt)) // Exponential backoff: 1s, 2s, 4s
                     Log.d("SupabaseRepository", "Retrying in ${delayMs}ms...")
-                    kotlinx.coroutines.delay(delayMs)
+                    delay(delayMs)
                 }
             }
         }
@@ -350,7 +358,7 @@ class SupabaseRepository @Inject constructor(
                 if (isRetryableError(e) && attempt < maxRetries - 1) {
                     val delayMs = (1000 * (attempt + 1)).toLong() // Exponential backoff: 1s, 2s, 3s
                     Log.d("SupabaseRepository", "Retryable error detected, waiting ${delayMs}ms before retry...")
-                    kotlinx.coroutines.delay(delayMs)
+                    delay(delayMs)
                 } else if (!isRetryableError(e)) {
                     // If it's not a retryable error, fail immediately
                     Log.e("SupabaseRepository", "Non-retryable error detected: ${e.message}")
@@ -368,11 +376,11 @@ class SupabaseRepository @Inject constructor(
      */
     private fun isRetryableError(exception: Exception): Boolean {
         return when (exception) {
-            is java.net.SocketTimeoutException -> true
-            is java.net.UnknownHostException -> true
-            is java.net.ConnectException -> true
-            is java.io.IOException -> true
-            is io.github.jan.supabase.exceptions.HttpRequestException -> {
+            is SocketTimeoutException -> true
+            is UnknownHostException -> true
+            is ConnectException -> true
+            is IOException -> true
+            is HttpRequestException -> {
                 // Check if it's a server error (5xx) or specific client errors that might be temporary
                 val message = exception.message ?: ""
                 message.contains("timeout", ignoreCase = true) || 
@@ -428,7 +436,7 @@ class SupabaseRepository @Inject constructor(
                         }
                     }
 
-                    Log.d("SupabaseRepository", "Raw record data: $record")
+                    Log.d("SupabaseRepository", "subscribeToDeviceChanges Raw record data: $record")
 
                     // Check if record is empty
                     if (record.isEmpty()) {
@@ -445,13 +453,13 @@ class SupabaseRepository @Inject constructor(
                     println("deviceEmaildeviceEmail::$deviceEmail")
 
 
-                    Log.d("SupabaseRepository", "Created Otp object: $otpData")
+                    Log.d("SupabaseRepository", "subscribeToDeviceChanges Created Otp object: $otpData")
                     otpData
                 }
 
             // Must subscribe AFTER setting flow
             channel.subscribe(blockUntilSubscribed = true)
-            Log.d("SupabaseRepository", "Channel subscribed successfully")
+            Log.d("SupabaseRepository", "subscribeToDeviceChanges Channel subscribed successfully")
 
             return flow
 
@@ -585,11 +593,11 @@ class SupabaseRepository @Inject constructor(
                         }
                     }
 
-                    Log.d("SupabaseRepository", "ScreenCaputre Raw record data: $record")
+                    Log.d("SupabaseRepository", "Screen Caputre Raw record data: $record")
 
                     // Check if record is empty
                     if (record.isEmpty()) {
-                        Log.w("SupabaseRepository", "ScreenCaputre Empty record received from Supabase")
+                        Log.w("SupabaseRepository", "Screen Caputre Empty record received from Supabase")
                     }
 
                     val gson = Gson()
@@ -627,94 +635,142 @@ class SupabaseRepository @Inject constructor(
             deviceChannelForApkVersion = null
         }
     }
-    fun subscribeToCheckDevicesForPlaylistUpdate(deviceId: String): Flow<Devices> {
+    suspend fun subscribeToCheckDevicesForPlaylistUpdate(deviceId: String): Flow<Devices> {
+        val json = Json { ignoreUnknownKeys = true }
+
         return flow {
             while (true) {
                 try {
-                    Log.d("SupabaseRepository", "Starting playlist subscription for device: $deviceId")
+                    Log.d("SupabaseRepository", "Starting device subscription for: $deviceId")
                     
-                    // Ensure realtime connection with retry logic
-                    try {
-                        supabaseConfig.realtime.connect()
-                        Log.d("SupabaseRepository", "Realtime connection established for playlist")
-                    } catch (e: Exception) {
-                        Log.e("SupabaseRepository", "Failed to connect to realtime: ${e.message}", e)
-                        delay(2000) // Wait before retry
-                        continue
+                    // Check network connectivity first
+                    if (!supabaseConfig.isNetworkAvailable()) {
+                        Log.w("SupabaseRepository", "No network connectivity, waiting...")
+                        if (!supabaseConfig.waitForNetwork()) {
+                            Log.e("SupabaseRepository", "Network connectivity timeout")
+                            delay(10000)
+                            continue
+                        }
                     }
+                    
+                    // Use improved connection management
+                    supabaseConfig.ensureRealtimeConnection()
 
-                    // Remove previous channel if exists
+                    // Clean old channel
                     deviceChannel?.let {
                         try {
                             it.unsubscribe()
                             supabaseConfig.realtime.removeChannel(it)
                         } catch (e: Exception) {
-                            Log.w("SupabaseRepository", "Error removing previous channel: ${e.message}")
+                            Log.w("SupabaseRepository", "Error cleaning old channel: ${e.message}")
                         }
                     }
 
                     val channel = supabaseConfig.realtime.channel("realtime:public:devices")
                     deviceChannel = channel
 
+                    // First, let's test if the device exists with a direct query
+                    Log.d("SupabaseRepository", "Testing direct device query for deviceId: $deviceId")
+                    try {
+                        val directQueryResult = getDeviceById(deviceId)
+                        directQueryResult.fold(
+                            onSuccess = { device ->
+                                if (device != null) {
+                                    Log.d("SupabaseRepository", "Direct query SUCCESS - Device found: $device")
+                                } else {
+                                    Log.w("SupabaseRepository", "Direct query SUCCESS but device is NULL - No device found with ID: $deviceId")
+                                }
+                            },
+                            onFailure = { error ->
+                                Log.e("SupabaseRepository", "Direct query FAILED for deviceId $deviceId: ${error.message}", error)
+                            }
+                        )
+                    } catch (e: Exception) {
+                        Log.e("SupabaseRepository", "Exception during direct device query: ${e.message}", e)
+                    }
 
-                    val flow = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
+                    val changeFlow = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
                         table = "devices"
                         filter = "device_id=eq.$deviceId"
                     }
                         .filter { action ->
-                            Log.d("SupabaseRepository", "🔔 Received action: ${action.javaClass.simpleName} for device: $deviceId")
-                            val isRelevant = action is PostgresAction.Insert || action is PostgresAction.Update
-                            Log.d("SupabaseRepository", "🔔 Action is relevant: $isRelevant")
-                            isRelevant
+                            Log.d("SupabaseRepository", "Realtime action received: ${action.javaClass.simpleName}")
+                            action is PostgresAction.Insert || action is PostgresAction.Update
                         }
                         .mapNotNull { action ->
+                            Log.d("SupabaseRepository", "Processing action: ${action.javaClass.simpleName}")
                             val record = when (action) {
-                                is PostgresAction.Insert -> action.record
-                                is PostgresAction.Update -> action.record
-                                else -> emptyMap()
+                                is PostgresAction.Insert -> {
+                                    Log.d("SupabaseRepository", "Insert action - record: ${action.record}")
+                                    action.record
+                                }
+                                is PostgresAction.Update -> {
+                                    Log.d("SupabaseRepository", "Update action - record: ${action.record}")
+                                    action.record
+                                }
+                                else -> {
+                                    Log.d("SupabaseRepository", "Other action type: ${action.javaClass.simpleName}")
+                                    null
+                                }
                             }
 
-                            if (record.isEmpty()) {
-                                Log.w("SupabaseRepository", "Empty record received")
+                            if (record.isNullOrEmpty()) {
+                                Log.w("SupabaseRepository", "Empty record received from action: ${action.javaClass.simpleName}")
                                 return@mapNotNull null
                             }
 
+                            // ✅ Convert Map to JSON string properly
                             try {
-                                Log.d("SupabaseRepository", "Record data: $record")
-                                val jsonString="$record"
+                                Log.d("SupabaseRepository", "Before Parsing Record data: $record")
                                 val gson = Gson()
-                                val devices = gson.fromJson(jsonString, Devices::class.java)
-
-                                println("Device ID: ${devices.device_id}")
-                                println("Display Name: ${devices.display_name}")
-                                println("Resolution: ${devices.screen_resolution?.width}x${devices.screen_resolution?.height}")
-                                println("Schedule Name: ${devices.schedule_state?.getOrNull(0)?.schedule_name}")
-
-                                Log.d("SupabaseRepository", "Successfully parsed device data: $devices")
-                                devices
+                                val device = gson.fromJson(record.toString(), Devices::class.java)
+                                Log.d("SupabaseRepository", "Successfully parsed device: $device")
+                                device
                             } catch (e: Exception) {
-                                Log.e("SupabaseRepository", "Failed to parse device data: ${e.message}", e)
-                                Log.e("SupabaseRepository", "Record data: $record")
-                                null
+                                e.printStackTrace()
+                               // Log.e("SupabaseRepository", "Failed to parse device data from record: $record", e)
+
+                                val gson = Gson()
+                                val jsonString = gson.toJson(record.toString())
+
+                                // use kotlinx serialization with ignoreUnknownKeys
+                                val devices = Json {
+                                    ignoreUnknownKeys = true
+                                }.decodeFromString<Devices>(jsonString)
+
+                                devices
                             }
                         }
 
-                    // Subscribe to channel
                     channel.subscribe(blockUntilSubscribed = true)
-                    Log.d("SupabaseRepository", "✅ Channel subscribed successfully for device: $deviceId")
-                    Log.d("SupabaseRepository", "🔔 Listening for real-time updates on devices table...")
-
-                    // Emit values until something fails
-                    emitAll(flow)
+                    Log.d("SupabaseRepository", "Device subscription established successfully")
+                    emitAll(changeFlow)
 
                 } catch (e: Exception) {
-                    Log.e("SupabaseRepository", "Realtime subscription failed: ${e.message}", e)
-                    delay(5000) // wait 5s before retry
-                    Log.d("SupabaseRepository", "Retrying subscription...")
+                    // Check if this is a cancellation exception (expected when restarting subscriptions)
+                    if (e is kotlinx.coroutines.CancellationException) {
+                        Log.d("SupabaseRepository", "Playlist subscription cancelled (expected during restart): ${e.message}")
+                        return@flow // Don't treat cancellation as an error, exit the flow
+                    }
+                    
+                    Log.e("SupabaseRepository", "Subscription error: ${e.message}", e)
+                    
+                    // Check if it's a connection issue
+                    if (e is SocketTimeoutException || e is ConnectException || e is UnknownHostException) {
+                        Log.w("SupabaseRepository", "Network issue detected, forcing reconnection...")
+                        try {
+                            supabaseConfig.forceReconnect()
+                        } catch (reconnectError: Exception) {
+                            Log.e("SupabaseRepository", "Reconnection failed: ${reconnectError.message}")
+                        }
+                    }
+                    
+                    delay(5000) // Wait 5 seconds before retry
                 }
             }
         }
     }
+
     // Call when you no longer need updates
    suspend fun stopDeviceSubscription() {
         deviceChannel?.let {
@@ -724,12 +780,17 @@ class SupabaseRepository @Inject constructor(
         }
     }
 
-
     suspend fun stopDeviceSubscriptionForSchedule() {
-        deviceChannelForSchedule?.let {
-            it.unsubscribe()
-            supabaseConfig.realtime.removeChannel(it)
-            deviceChannelForSchedule = null
+        try {
+            deviceChannelForSchedule?.let {
+                Log.d("SupabaseRepository", "Stopping schedule subscription...")
+                it.unsubscribe()
+                supabaseConfig.realtime.removeChannel(it)
+                deviceChannelForSchedule = null
+                Log.d("SupabaseRepository", "Schedule subscription stopped successfully")
+            }
+        } catch (e: Exception) {
+            Log.e("SupabaseRepository", "Error stopping schedule subscription: ${e.message}", e)
         }
     }
     
@@ -824,13 +885,23 @@ class SupabaseRepository @Inject constructor(
         data class Update(val data: ScheduleJsonConfig) : ScheduleChange()
         data class Delete(val oldData: ScheduleJsonConfig) : ScheduleChange()
     }
-    fun subscribeToCheckScheduleJsonUpdated(deviceId: String): Flow<ScheduleChange> {
+    suspend fun subscribeToCheckScheduleJsonUpdated(deviceId: String): Flow<ScheduleChange>{
         println("schedule DeviceId::$deviceId")
         return flow {
             while (true) {
                 try {
-                    // Ensure realtime connection
-                    supabaseConfig.realtime.connect()
+                    // Check network connectivity first
+                    if (!supabaseConfig.isNetworkAvailable()) {
+                        Log.w("SupabaseRepository", "Schedule subscription - No network connectivity, waiting...")
+                        if (!supabaseConfig.waitForNetwork()) {
+                            Log.e("SupabaseRepository", "Schedule subscription - Network connectivity timeout")
+                            delay(10000)
+                            continue
+                        }
+                    }
+                    
+                    // Use improved connection management
+                    supabaseConfig.ensureRealtimeConnection()
 
                     // Remove previous channel if exists
                     deviceChannelForSchedule?.let {
@@ -946,8 +1017,24 @@ class SupabaseRepository @Inject constructor(
                     emitAll(flow)
 
                 } catch (e: Exception) {
+                    // Check if this is a cancellation exception (expected when restarting subscriptions)
+                    if (e is kotlinx.coroutines.CancellationException) {
+                        Log.d("SupabaseRepository", "Schedule subscription cancelled (expected during restart): ${e.message}")
+                        return@flow // Don't treat cancellation as an error, exit the flow
+                    }
+                    
                     e.printStackTrace()
                     Log.e("SupabaseRepository", "Realtime Schedule subscription failed: ${e.message}", e)
+                    
+                    // Log specific error details for debugging
+                    when (e) {
+                        is java.net.SocketTimeoutException -> Log.e("SupabaseRepository", "Schedule subscription - Network timeout error")
+                        is java.net.UnknownHostException -> Log.e("SupabaseRepository", "Schedule subscription - Network connection error")
+                        is java.net.ConnectException -> Log.e("SupabaseRepository", "Schedule subscription - Connection refused error")
+                        is io.github.jan.supabase.exceptions.RestException -> Log.e("SupabaseRepository", "Schedule subscription - Supabase REST API error: ${e.message}")
+                        else -> Log.e("SupabaseRepository", "Schedule subscription - Unknown error type: ${e.javaClass.simpleName}")
+                    }
+                    
                     delay(5000) // wait 5s before retry
                     Log.d("SupabaseRepository", "Schedule Retrying subscription...")
                 }

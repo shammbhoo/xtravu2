@@ -120,10 +120,12 @@ class MainActivity : ComponentActivity() {
                 delay(2000)
                 Log.d("MainActivity", "Subscribing to APK version changes...")
                 viewModel.subscribeToApkVersionChanges(this@MainActivity)
+
+                delay(2000)
                 Log.d("MainActivity", "Getting the APK version changes...")
                 viewModel.getApkUpdateVersionData()
 
-                delay(2000)
+
             }
             
             DisposableEffect(Unit) {

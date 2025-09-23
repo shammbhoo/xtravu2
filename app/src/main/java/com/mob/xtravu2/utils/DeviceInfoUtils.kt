@@ -112,4 +112,21 @@ object DeviceInfoUtils {
         dateFormat.timeZone = TimeZone.getTimeZone("UTC")
         return dateFormat.format(Date())
     }
+
+    fun normalizeSupabaseRecord(record: Map<String, Any?>): Map<String, Any?> {
+        return record.mapValues { (_, value) ->
+            when (value) {
+                is Map<*, *> -> {
+                    // unwrap supabase {content, isString}
+                    if (value.containsKey("content")) {
+                        value["content"]
+                    } else {
+                        value // nested JSON object (like screen_resolution)
+                    }
+                }
+                else -> value
+            }
+        }
+    }
+
 }

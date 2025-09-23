@@ -98,7 +98,7 @@ class AppViewModel @Inject constructor(
             
             // If connectivity is restored, retry network operations
             if (isConnected) {
-                Log.d("AppViewModel", "Connectivity restored, retrying network operations")
+                Log.d("AppViewModel", "initializeNetworkMonitor Connectivity restored, retrying network operations")
                 retryNetworkOperations(context)
             }
         }
@@ -135,16 +135,6 @@ class AppViewModel @Inject constructor(
         Log.d("AppViewModel", "Force check connectivity: $connected")
         return connected
     }
-    
-    /**
-     * Manually trigger network operations retry (useful for testing)
-     */
-    fun manualRetryNetworkOperations(context: Context) {
-        Log.d("AppViewModel", "🔧 Manual retry triggered")
-        retryNetworkOperations(context)
-    }
-    
-
 
     
     /**
@@ -181,6 +171,8 @@ class AppViewModel @Inject constructor(
                         Log.d("AppViewModel", "🔄 Stopping existing subscriptions...")
                         stopDeviceSubscription()
                         stopDeviceSubscriptionSchedule()
+                        stopApkVersionSubscription()
+                        stopScreenCapturedSubscription()
 
                         // Small delay to ensure subscriptions are stopped
                         delay(1000)
@@ -188,10 +180,13 @@ class AppViewModel @Inject constructor(
                         // Retry playlist operations first
                         Log.d("AppViewModel", "🔄 Retrying playlist operations...")
                         getDeviceDataByDeviceId(context, deviceId)
+
+                        // Small delay to ensure subscriptions are stopped
+                        delay(1000)
                         getScheduleJsonPlaylist(context, deviceId)
 
                         // Small delay before starting subscriptions
-                        delay(500)
+                        delay(1000)
                         subcribeAllChannels(context,deviceId)
 
                         // Start periodic login check
@@ -274,7 +269,7 @@ class AppViewModel @Inject constructor(
         }
     }
     fun Bitmap.ensureSoftwareBitmap(): Bitmap {
-        return if (this.config == Bitmap.Config.HARDWARE) {
+        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O && this.config == Bitmap.Config.HARDWARE) {
             // Copy to a mutable ARGB_8888 bitmap
             this.copy(Bitmap.Config.ARGB_8888, false)
         } else {
@@ -1506,7 +1501,7 @@ fun uploadScreenShotFileBitmap( organizationId: String,
         ) }
 
         // Check if device is paired and navigate accordingly
-        if (updatedDevice.pair) {
+        if (updatedDevice.pair!=null && updatedDevice.pair!!) {
             Log.d("AppViewModel", "COLLECT: Device is paired, playlist_id: ${updatedDevice.playlist_id}")
 
             // Check if playlist has been updated by comparing timestamps
@@ -1523,18 +1518,19 @@ fun uploadScreenShotFileBitmap( organizationId: String,
 
                 // Get new playlist data
                 updatedDevice.playlist_id?.let { playlistId ->
+                    Log.d("AppViewModel", "COLLECT: Getting playlist data for1: $playlistId")
                     if (playlistId.isNotEmpty()) {
-                        Log.d("AppViewModel", "COLLECT: Getting playlist data for: $playlistId")
+                        Log.d("AppViewModel", "COLLECT: Getting playlist data for2: $playlistId")
                         getPlaylistData(context, playlistId)
 
                     }
                     else {
                         clearDownloadedData(context)
-                        Log.w("AppViewModel", "COLLECT: playlist_id is empty")
+                        Log.w("AppViewModel", "parseUpdateDeviceIngfo 1 COLLECT: playlist_id is empty")
                     }
                 } ?: run {
                     clearDownloadedData(context)
-                    Log.w("AppViewModel", "COLLECT: playlist_id is null")
+                    Log.w("AppViewModel", "parseUpdateDeviceIngfo 2 COLLECT: playlist_id is null")
                 }
             }
             else if (newTimestamp.isNotEmpty() && newTimestamp == storedTimestamp) {
@@ -1599,9 +1595,14 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                 // Set subscription as active
                 _uiState.update { it.copy(isPlaylistSubscriptionActive = true) }
 
+                // Test direct query first to verify device exists
+                Log.d("AppViewModel", "Testing direct device query before starting subscription...")
+                testDeviceQuery(context, deviceId)
+                
                 // Use the subscription method that listens to device changes
                 Log.d("AppViewModel", "About to collect from subscription flow...")
                 authUseCase.subscribeToCheckDevicesForPlaylistUpdate(deviceId).collect { updatedDevice ->
+                    Log.d("AppViewModel", "subscribeToCheckDevicesForPlaylistUpdate::$updatedDevice")
                    parseUpdateDeviceIngfo(context,updatedDevice)
                 }
 
@@ -1665,7 +1666,13 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                     result.fold(
                         onSuccess = { scheduleJsonConfig  ->
                             println("scheduleJsonConfig::$scheduleJsonConfig")
-                           scheduleJsonPlaylistParsing(context,scheduleJsonConfig)
+                            if (scheduleJsonConfig?.schedule_json!=null) {
+                                scheduleJsonPlaylistParsing(context, scheduleJsonConfig)
+                            }
+                            else{
+                                clearDownloadedScheduleData(context)
+                                Log.w("AppViewModel", "COLLECT: No Schedule is applied for this device")
+                            }
                         },
                         onFailure = { exception ->
                             Log.e("AppViewModel", "Failed to get scheduleJsonConfig data: ${exception.message}", exception)
@@ -1931,13 +1938,38 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                         }
                     },
                     onFailure = { exception ->
-                        Log.e("AppViewModel", "Failed to get playlist data: ${exception.message}", exception)
-                        println("Error getting playlist data: ${exception.message}")
+                        Log.e("AppViewModel", "Failed to get device data: ${exception.message}", exception)
+                        println("Error getting device data: ${exception.message}")
                     }
                 )
             } catch (e: Exception) {
-                Log.e("AppViewModel", "Exception in getPlaylistData: ${e.message}", e)
+                Log.e("AppViewModel", "Exception in getDeviceDataByDeviceId: ${e.message}", e)
                 e.printStackTrace()
+            }
+        }
+    }
+
+    // Debug method to test device query
+    fun testDeviceQuery(context: Context, deviceId: String) {
+        viewModelScope.launch {
+            try {
+                Log.d("AppViewModel", "🔍 DEBUG: Testing device query for ID: $deviceId")
+                
+                val result = authUseCase.getDeviceById(deviceId)
+                result.fold(
+                    onSuccess = { device ->
+                        if (device != null) {
+                            Log.d("AppViewModel", "✅ DEBUG: Device found - $device")
+                        } else {
+                            Log.w("AppViewModel", "⚠️ DEBUG: Device not found for ID: $deviceId")
+                        }
+                    },
+                    onFailure = { error ->
+                        Log.e("AppViewModel", "❌ DEBUG: Device query failed: ${error.message}", error)
+                    }
+                )
+            } catch (e: Exception) {
+                Log.e("AppViewModel", "❌ DEBUG: Exception in testDeviceQuery: ${e.message}", e)
             }
         }
     }
@@ -2044,7 +2076,7 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                                 else {
                                     // Try fallback parsing for different server response structures
                                     Log.w("AppViewModel", "Failed to parse as ServerPlaylistConfig, trying fallback parsing...")
-                                    clearDownloadedData(context)
+                                  //  clearDownloadedData(context)
                                   /*  val fallbackConfig = tryFallbackPlaylistParsing(playlist.playlist_content.toString())
                                     if (fallbackConfig != null) {
                                         Log.d("AppViewModel", "✅ Fallback parsing successful with ${fallbackConfig.playlist.size} containers")
@@ -2076,8 +2108,10 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                                 Log.e("AppViewModel", "Error processing playlist config: ${e.message}", e)
                                 _uiState.update { it.copy(error = "Error processing playlist: ${e.message}") }
                             }
-                        } else {
+                        }
+                        else {
                             Log.w("AppViewModel", "Playlist data is null for ID: $playlist_id")
+                            clearDownloadedData(context)
                         }
                     },
                     onFailure = { exception ->
@@ -2462,8 +2496,8 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                             sharedPreferencesManager!!.saveStringData(context, ACCESS_TOKEN, token.toString())
                             println("✅ Token saved successfully: $token")
 
-                            // Load any stored playlist data before navigating
-                            startPeriodicLocalStorageCheck(context)
+                            val deviceId = getDeviceId(context)
+                            subcribeAllChannels(context,deviceId)
 
                             // Update UI state and navigate to Player screen
                             _uiState.update { it.copy(
@@ -2471,8 +2505,9 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                                 isAuthenticated = true,
                                 screen = Screen.Player
                             ) }
-                            val deviceId = getDeviceId(context)
-                            subcribeAllChannels(context,deviceId)
+                            // Load any stored playlist data before navigating
+                            startPeriodicLocalStorageCheck(context)
+
                             println("🎉 User authenticated successfully, navigating to Player screen")
                             return@launch // Success, exit retry loop
                         } else {
@@ -2695,94 +2730,7 @@ fun uploadScreenShotFileBitmap( organizationId: String,
         //loadScheduleJsonPlaylistFromStorage(context)
     }
     
-    /**
-     * Loads playlist data from SharedPreferences with proper context
-     * This method should be called when context is available
-     */
-    fun loadPlaylistFromStorage(context: Context) {
-        viewModelScope.launch {
-            try {
-                Log.d("AppViewModel", "🔄 Loading playlist from SharedPreferences...")
-                
-                if (sharedPreferencesManager == null) {
-                    Log.w("AppViewModel", "SharedPreferencesManager is null, cannot load playlist")
-                    return@launch
-                }
-                
-                // Check if we have stored playlist data
-                val storedConfig = sharedPreferencesManager.getPlaylistConfig(context)
-                val downloadStatus = sharedPreferencesManager.getDownloadStatus(context)
-                
-                Log.d("AppViewModel", "📱 SharedPreferences check - Config: ${storedConfig != null}, Download: $downloadStatus")
-                
-                if (storedConfig != null && downloadStatus) {
-                    Log.d("AppViewModel", "✅ Found stored playlist with ${storedConfig.playlist.size} containers")
-                    
-                    // Log playlist details for debugging
-                    storedConfig.playlist.forEachIndexed { index, container ->
-                        Log.d("AppViewModel", "Container $index: playlist size = ${container.playlist?.size ?: "null"}")
-                        if (container.playlist.isNullOrEmpty()) {
-                            Log.w("AppViewModel", "Container $index has null or empty playlist!")
-                        }
-                    }
-                    
-                    // Use stored playlist if available and download is completed
-                    val validContainers = storedConfig.playlist.filterNotNull().filter { container ->
-                        container.playlist?.isNotEmpty() == true
-                    }
-                    
-                    Log.d("AppViewModel", "Filtered containers: ${validContainers.size} out of ${storedConfig.playlist.size}")
-                    
-                    if (validContainers.isNotEmpty()) {
-                        _uiState.update { it.copy(
-                            playlistConfig = storedConfig,
-                            playerContainers = validContainers,
-                            isPlaylistMode = true,
-                            downloadCompleted = true
-                        ) }
-                        
-                        Log.d("AppViewModel", "🎬 Successfully loaded playlist from storage with ${validContainers.size} containers")
-                        
-                        // Update screen mode automatically
-                        updateScreenMode()
-                    } else {
-                        Log.w("AppViewModel", "No valid containers found in stored playlist")
-                        _uiState.update { it.copy(
-                            isPlaylistMode = false,
-                            playerContainers = emptyList()
-                        ) }
-                    }
 
-                    Log.d("AppViewModel", "🎬 Successfully loaded playlist Files :: "+ Gson().toJson(storedConfig))
-
-                }
-                else {
-                    Log.d("AppViewModel", "📱 No stored playlist found or download not completed")
-                    Log.d("AppViewModel", "   - Stored config: ${storedConfig != null}")
-                    Log.d("AppViewModel", "   - Download status: $downloadStatus")
-                    
-                    // Clear any invalid stored data
-                    if (storedConfig != null && !downloadStatus) {
-                        Log.d("AppViewModel", "🧹 Clearing incomplete playlist data")
-                        sharedPreferencesManager.clearPlaylistData(context)
-                    }
-                    
-                    _uiState.update { it.copy(
-                        isPlaylistMode = false,
-                        playerContainers = emptyList()
-                    ) }
-                }
-                
-            } catch (e: Exception) {
-                Log.e("AppViewModel", "❌ Error loading playlist from storage: ${e.message}", e)
-                _uiState.update { it.copy(
-                    error = "Error loading stored playlist: ${e.message}",
-                    isPlaylistMode = false,
-                    playerContainers = emptyList()
-                ) }
-            }
-        }
-    }
     fun startToLoginAgain(context: Context)
     {
         viewModelScope.launch {
@@ -2947,7 +2895,8 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                                      playlistConfig = storedConfig,
                                      playerContainers = validContainers,
                                      isPlaylistMode = true,
-                                     downloadCompleted = true
+                                     downloadCompleted = false,
+                                     isDownloading = false,
                                  )
                              }
                              Log.d("AppViewModel", "Updated playlist in UI state with ${validContainers.size} containers")
@@ -2962,8 +2911,18 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                      Log.d("AppViewModel", "📱 No stored playlist Changes found or download not completed")
                      Log.d("AppViewModel", "   - Stored config: ${storedConfig != null}")
                      Log.d("AppViewModel", "   - Download status: $downloadStatus")
-                     clearDownloadedData(context)
-
+                     if (storedConfig!=null){
+                         _uiState.update {
+                             it.copy(
+                                 playlistConfig = storedConfig,
+                                 playerContainers = storedConfig?.playlist ?:emptyList() ,
+                                 isPlaylistMode = true,
+                                 downloadCompleted = false,
+                                 isDownloading = false,
+                             )
+                         }
+                     }
+/*
                      _uiState.update { it.copy(
                          isPlaylistMode = false,
                          playerContainers = emptyList(),
@@ -2975,6 +2934,7 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                          isDownloading = false,
                          downloadProgress = null
                      ) }
+*/
 
                  }
 
@@ -3321,42 +3281,6 @@ fun uploadScreenShotFileBitmap( organizationId: String,
             }
         }
     }
-    /**
-     * Clears ALL app data including SharedPreferences and downloaded files
-     * This method can be called to reset the app to its initial state
-     */
-    fun clearAllAppData(context: Context) {
-        if (fileDownloadManager == null || sharedPreferencesManager == null) return
-        
-        viewModelScope.launch {
-            try {
-                // Clear downloaded files
-                fileDownloadManager.clearDownloadedFiles(context)
-                
-                // Clear all SharedPreferences data
-                sharedPreferencesManager.clearAllData(context)
-                
-                // Also clear the playlist timestamp
-                clearPlaylistTimestamp(context)
-                
-                // Reset UI state to initial values
-                _uiState.update { it.copy(
-                    downloadCompleted = false,
-                    downloadProgress = null,
-                    isDownloading = false,
-                    playlistConfig = null,
-                    playerContainers = emptyList(),
-                    error = null
-                ) }
-                
-                Log.d("AppViewModel", "All app data cleared successfully")
-                
-            } catch (e: Exception) {
-                Log.e("AppViewModel", "Error clearing all app data: ${e.message}")
-                _uiState.update { it.copy(error = "Error clearing all data: ${e.message}") }
-            }
-        }
-    }
 
 
 
@@ -3412,32 +3336,33 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                     println("organizationId::$organizationId")
                     
                     println("Collected telemetry data - Storage: ${availableStorage}GB, Memory: ${availableMemory}GB, Time: $currentTimestamp")
-                    
-                    // Create DeviceTelemetry object with fallback for null location
-                    val telemetryData = DeviceTelemetry(
-                        device_id = deviceId,
-                        last_connected = currentTimestamp,
-                        memory = availableMemory,
-                        storage = availableStorage,
-                        location = location, // Use descriptive fallback if location is null
-                        screen_resolution = screenResulution,
-                        organisation_id = organizationId
-                    )
-                    
-                    println("Sending telemetry data to Supabase: $telemetryData")
-                    
-                    // Insert telemetry data into Supabase
-                    val result = authUseCase.insertDeviceTelemetryData(telemetryData)
-                    result.fold(
-                        onSuccess = { insertedData ->
-                            println("Telemetry data inserted successfully: $insertedData")
-                        },
-                        onFailure = { exception ->
-                            println("Failed to insert telemetry data: ${exception.message}")
-                            exception.printStackTrace()
-                        }
-                    )
-                    
+                    if (organizationId!=null){
+                        // Create DeviceTelemetry object with fallback for null location
+                        val telemetryData = DeviceTelemetry(
+                            device_id = deviceId,
+                            last_connected = currentTimestamp,
+                            memory = availableMemory,
+                            storage = availableStorage,
+                            location = location, // Use descriptive fallback if location is null
+                            screen_resolution = screenResulution,
+                            organisation_id = organizationId
+                        )
+
+                        println("Sending telemetry data to Supabase: $telemetryData")
+
+                        // Insert telemetry data into Supabase
+                        val result = authUseCase.insertDeviceTelemetryData(telemetryData)
+                        result.fold(
+                            onSuccess = { insertedData ->
+                                println("Telemetry data inserted successfully: $insertedData")
+                            },
+                            onFailure = { exception ->
+                                println("Failed to insert telemetry data: ${exception.message}")
+                                exception.printStackTrace()
+                            }
+                        )
+                    }
+
                     // Wait for 60 seconds before next insertion
                     println("Waiting 60 seconds before next telemetry data collection...")
                     delay(60000) // 60 seconds in milliseconds

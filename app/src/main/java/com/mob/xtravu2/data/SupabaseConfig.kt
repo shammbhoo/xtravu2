@@ -1,5 +1,8 @@
 package com.mob.xtravu2.data
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.util.Log
 import com.mob.xtravu2.XtravuApplication.Companion.context
 import com.russhwolf.settings.Settings
@@ -62,6 +65,21 @@ class SupabaseConfig @Inject constructor() {
                         Log.d("HTTP-REQ", "Headers: ${request.headers}")
                         chain.proceed(request)
                     }
+                    
+                    // Add retry interceptor for network issues
+                    addInterceptor { chain ->
+                        val request = chain.request()
+                        try {
+                            chain.proceed(request)
+                        } catch (e: Exception) {
+                            Log.w("HTTP-REQ", "Request failed, retrying: ${e.message}")
+                            // Add a small delay before retry
+                            kotlinx.coroutines.runBlocking { 
+                                kotlinx.coroutines.delay(1000) 
+                            }
+                            chain.proceed(request)
+                        }
+                    }
                 }
 
                 // ✅ Correct way: use DefaultRequest plugin
@@ -119,15 +137,26 @@ class SupabaseConfig @Inject constructor() {
         while (connectionAttempts < maxConnectionAttempts) {
             try {
                 Log.d(TAG, "Connection attempt ${connectionAttempts + 1} for realtime")
+                
+                // Disconnect first to ensure clean state
+                try {
+                    realtime.disconnect()
+                    kotlinx.coroutines.delay(500)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Error disconnecting before reconnect: ${e.message}")
+                }
+                
+                // Connect with timeout
                 realtime.connect()
                 
                 // Wait for connection to stabilize
-                kotlinx.coroutines.delay(1000)
+                kotlinx.coroutines.delay(2000)
                 
                 // Test connection by creating a simple channel
-                val testChannel = realtime.channel("test_connection")
+                val testChannel = realtime.channel("test_connection_${System.currentTimeMillis()}")
                 testChannel.subscribe(blockUntilSubscribed = true)
                 testChannel.unsubscribe()
+                realtime.removeChannel(testChannel)
                 
                 isRealtimeConnected = true
                 Log.d(TAG, "Realtime connection established successfully on attempt ${connectionAttempts + 1}")
@@ -137,13 +166,16 @@ class SupabaseConfig @Inject constructor() {
                 connectionAttempts++
                 Log.w(TAG, "Connection attempt ${connectionAttempts} failed: ${e.message}")
                 
+                // Mark as disconnected
+                isRealtimeConnected = false
+                
                 if (connectionAttempts >= maxConnectionAttempts) {
                     Log.e(TAG, "Failed to establish realtime connection after $maxConnectionAttempts attempts")
                     throw e
                 }
                 
-                // Wait before retry with exponential backoff
-                val delayMs = 2000L * connectionAttempts
+                // Wait before retry with exponential backoff (2s, 4s, 8s)
+                val delayMs = 2000L * (1 shl (connectionAttempts - 1))
                 Log.d(TAG, "Retrying connection in ${delayMs}ms...")
                 kotlinx.coroutines.delay(delayMs)
             }
@@ -180,6 +212,63 @@ class SupabaseConfig @Inject constructor() {
         } catch (e: Exception) {
             Log.e(TAG, "Failed to force reconnect: ${e.message}", e)
             throw e
+        }
+    }
+    
+    // Check network connectivity
+    fun isNetworkAvailable(): Boolean {
+        return try {
+            val connectivityManager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val network = connectivityManager.activeNetwork ?: return false
+            val capabilities = connectivityManager.getNetworkCapabilities(network) ?: return false
+            
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error checking network connectivity: ${e.message}")
+            false
+        }
+    }
+    
+    // Wait for network connectivity
+    suspend fun waitForNetwork(timeoutMs: Long = 30000): Boolean {
+        val startTime = System.currentTimeMillis()
+        
+        while (System.currentTimeMillis() - startTime < timeoutMs) {
+            if (isNetworkAvailable()) {
+                Log.d(TAG, "Network connectivity available")
+                return true
+            }
+            Log.d(TAG, "Waiting for network connectivity...")
+            kotlinx.coroutines.delay(2000)
+        }
+        
+        Log.w(TAG, "Network connectivity timeout after ${timeoutMs}ms")
+        return false
+    }
+    
+    // Monitor WebSocket connection health
+    suspend fun monitorConnectionHealth(): Boolean {
+        return try {
+            if (!isRealtimeConnected) {
+                Log.d(TAG, "Connection not established, attempting to connect...")
+                ensureRealtimeConnection()
+                return true
+            }
+            
+            // Test connection with a simple ping
+            val testChannel = realtime.channel("health_check_${System.currentTimeMillis()}")
+            testChannel.subscribe(blockUntilSubscribed = true)
+            testChannel.unsubscribe()
+            realtime.removeChannel(testChannel)
+            
+            Log.d(TAG, "Connection health check passed")
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Connection health check failed: ${e.message}")
+            isRealtimeConnected = false
+            false
         }
     }
 } 

@@ -83,7 +83,9 @@ import com.mob.xtravu2.utils.LocationHelper
 
 import com.mob.xtravu2.utils.captureRootViewWithImages
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import org.json.JSONObject
@@ -217,11 +219,16 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
     // Re-enable immersive mode when system UI becomes visible
     LaunchedEffect(Unit) {
         // Set up a periodic check to ensure immersive mode stays active
-        while (true) {
+        while (isActive) { // Use isActive to respect composition lifecycle
             kotlinx.coroutines.delay(2000) // Check every 2 seconds to reduce overhead
             try {
                 ImmersiveModeUtils.enableStickyImmersiveMode(activity)
             } catch (e: Exception) {
+                // Check if this is a composition cancellation (expected when leaving screen)
+                if (e is kotlinx.coroutines.CancellationException) {
+                    android.util.Log.d("PlaylistModeScreen", "Immersive mode check cancelled - leaving composition")
+                    break // Exit the loop gracefully
+                }
                 // Log error but continue
                 android.util.Log.e("PlaylistModeScreen", "Error in periodic immersive mode check: ${e.message}")
             }
@@ -249,7 +256,7 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
                     Log.d("PlaylistModeScreen", "locationJson updated to: $locationJson")
                     
                     // After getting location, ensure download process is triggered
-                    if (state.playlistConfig != null && !state.downloadCompleted && !state.isDownloading) {
+                    if (state.playlistConfig != null && !state.downloadCompleted && state.isDownloading) {
                         Log.d("PlaylistModeScreen", "Triggering download after location obtained")
                         viewModel.startPlaylistDownload(context, state.playlistConfig)
                     }
@@ -314,9 +321,7 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
     
     // Start download process when entering playlist mode if not already completed
     LaunchedEffect(state.playlistConfig) {
-        if (state.playlistConfig != null
-            && !state.downloadCompleted
-            && !state.isDownloading) {
+        if (state.playlistConfig != null && !state.downloadCompleted && state.isDownloading) {
             Log.d("PlaylistModeScreen", "Starting playlist download...")
             viewModel.startPlaylistDownload(context, state.playlistConfig)
         }
@@ -352,7 +357,7 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
         var consecutiveFailures = 0
         val maxFailures = 3
         
-        while (true) {
+        while (isActive) { // Use isActive to respect composition lifecycle
             try {
                 delay(30000) // Check every 30 seconds
                 if (deviceId.isNotEmpty() && state.isAuthenticated) {
@@ -363,6 +368,12 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
                     Log.d("PlaylistModeScreen", "Skipping subscription check - deviceId: ${deviceId.isNotEmpty()}, authenticated: ${state.isAuthenticated}")
                 }
             } catch (e: Exception) {
+                // Check if this is a composition cancellation (expected when leaving screen)
+                if (e is kotlinx.coroutines.CancellationException) {
+                    Log.d("PlaylistModeScreen", "Subscription health check cancelled - leaving composition")
+                    break // Exit the loop gracefully
+                }
+                
                 e.printStackTrace()
                 consecutiveFailures++
                 Log.e("PlaylistModeScreen", "Error in subscription health check (failure $consecutiveFailures): ${e.message}", e)
@@ -607,7 +618,7 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
         
         // Download progress bar at bottom - only show during active download and when progress bar setting is enabled
         if (state.isDownloading && showProgressbarSetting) {
-            Log.d("PlaylistModeScreen", "Showing download progress bar")
+            Log.d("PlaylistModeScreen", "Showing download progress bar && ${state.isDownloading}")
             DownloadProgressBar(
                 progress = state.downloadProgress,
                 isDownloading = state.isDownloading,
