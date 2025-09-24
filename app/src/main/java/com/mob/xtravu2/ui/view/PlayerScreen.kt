@@ -388,38 +388,42 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
         }
     }
 
-    LaunchedEffect(state.isAuthenticated) {
+    LaunchedEffect(state.isAuthenticated,state.actionSubscribeAllChannelReqId) {
         if (state.isAuthenticated){
             val deviceId=viewModel.getDeviceId(context)
+            println("subcribeAllChannels:::::$deviceId")
             viewModel.subcribeAllChannels(context,deviceId)
         }
 
     }
 
-
-
-    DisposableEffect(Unit) {
+ /*   DisposableEffect(Unit) {
         onDispose {
             viewModel.stopDeviceSubscription()
         }
-    }
+    }*/
 
-
+  /*  DisposableEffect(Unit) {
+        onDispose {
+            Log.d("PlayerScreen", "Stopping Apkversion subscription on dispose")
+            viewModel.stopApkVersionSubscription()
+        }
+    }*/
     
-    DisposableEffect(deviceId) {
+  /*  DisposableEffect(deviceId) {
         onDispose {
             Log.d("PlaylistModeScreen", "Stopping schedule subscription on dispose")
             viewModel.stopDeviceSubscriptionSchedule()
         }
-    }
+    }*/
 
-    DisposableEffect(Unit) {
+    /*DisposableEffect(Unit) {
         onDispose {
             Log.d("PlaylistModeScreen", "Stopping ScreenCaptured  subscription on dispose")
             viewModel.stopScreenCapturedSubscription()
         }
     }
-
+*/
     // Debug: Log download state changes
     LaunchedEffect(state.isDownloading, state.downloadCompleted, state.downloadProgress) {
               Log.d("PlaylistModeScreen", "Download state changed - isDownloading: " +

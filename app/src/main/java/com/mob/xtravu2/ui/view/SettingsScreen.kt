@@ -631,6 +631,7 @@ fun SettingsScreen(viewModel: AppViewModel) {
     var selectedButton by remember { mutableStateOf("pairDevice") }
     val context = LocalContext.current
 
+
     val deviceId = viewModel.getDeviceId(context)
 
     // Initialize settings from SharedPreferences
@@ -653,9 +654,9 @@ fun SettingsScreen(viewModel: AppViewModel) {
         }
     }
     // Automatically cleanup when Composable leaves composition
-    DisposableEffect(Unit) {
+  DisposableEffect(Unit) {
         onDispose {
-            viewModel.stopDeviceSubscription()
+            viewModel.unsubscribeChannelId(viewModel.otpChannelId)
         }
     }
     // Handle QR format toggle

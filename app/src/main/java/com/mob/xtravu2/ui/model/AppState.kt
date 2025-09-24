@@ -44,7 +44,8 @@ data class AppState(
     val isScreenCaptureSubscriptionActive: Boolean = false,
     var activity: Activity?=null,
     val actionReq:String?=null,
-    val actionReqId: Long?=null
+    val actionReqId: Long?=null,
+    val actionSubscribeAllChannelReqId: Long?=null
 
 
 )

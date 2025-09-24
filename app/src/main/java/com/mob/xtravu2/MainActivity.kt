@@ -115,11 +115,8 @@ class MainActivity : ComponentActivity() {
                 delay(500)
                 Log.d("MainActivity", "Internet connection available, retrying login222")
                 viewModel.startToLoginAgain(this@MainActivity)
-                
-                // Subscribe to APK version changes after a delay to ensure app is initialized
-                delay(2000)
-                Log.d("MainActivity", "Subscribing to APK version changes...")
-                viewModel.subscribeToApkVersionChanges(this@MainActivity)
+
+
 
                 delay(2000)
                 Log.d("MainActivity", "Getting the APK version changes...")
@@ -128,12 +125,7 @@ class MainActivity : ComponentActivity() {
 
             }
             
-            DisposableEffect(Unit) {
-                onDispose {
-                    Log.d("MainActivity", "Stopping Apkversion subscription on dispose")
-                    viewModel.stopApkVersionSubscription()
-                }
-            }
+
 
             
             // Handle update info changes from ViewModel

@@ -55,6 +55,18 @@ class SupabaseRepository @Inject constructor(
     private var deviceScreenCaputreChannel: RealtimeChannel? = null
 
 
+    private val activeChannels = mutableMapOf<String, RealtimeChannel>()
+
+
+    private var isConnected = false
+
+
+
+
+
+
+
+
     suspend fun ensureValidSession(): Boolean {
         val session = supabaseConfig.auth.currentSessionOrNull() ?: return false
 
@@ -396,7 +408,8 @@ class SupabaseRepository @Inject constructor(
 
         try {
             // Connect first
-            supabaseConfig.realtime.connect()
+            // Use improved connection management
+            supabaseConfig.ensureRealtimeConnection()
             Log.d("SupabaseRepository", "Realtime connection established")
 
             // Remove previous channel if exists
@@ -404,11 +417,11 @@ class SupabaseRepository @Inject constructor(
                 it.unsubscribe()
                 supabaseConfig.realtime.removeChannel(it)
             }
-
-            val channel: RealtimeChannel = supabaseConfig.realtime.channel("realtime:public:otp")
+            val  channelId="realtime:public:otp_$deviceId"
+            val channel: RealtimeChannel = supabaseConfig.realtime.channel(channelId)
             deviceChannel = channel
 
-            Log.d("SupabaseRepository", "Channel created: realtime:public:otp")
+            Log.d("SupabaseRepository", "Channel created: $channelId")
 
             // Create flow for changes
             val flow = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
@@ -470,15 +483,14 @@ class SupabaseRepository @Inject constructor(
     }
 
 
-// subscribe to listen the apk version changes
-
     suspend fun subscribeToApkVersionChanges(): Flow<UpdateInfo> {
         val deviceId="1"
         Log.d("SupabaseRepository", "Starting subscription to ApkVersion changes for deviceId: $deviceId")
 
         try {
             // Connect first
-            supabaseConfig.realtime.connect()
+            // Use improved connection management
+            supabaseConfig.ensureRealtimeConnection()
             Log.d("SupabaseRepository", "Realtime connection for ApkVersion established")
 
             // Remove previous channel if exists
@@ -486,11 +498,11 @@ class SupabaseRepository @Inject constructor(
                 it.unsubscribe()
                 supabaseConfig.realtime.removeChannel(it)
             }
-
-            val channel: RealtimeChannel = supabaseConfig.realtime.channel("realtime:public:apk_version")
+            val channelId="realtime:public:apk_version_$deviceId"
+            val channel: RealtimeChannel = supabaseConfig.realtime.channel(channelId)
             deviceChannelForApkVersion = channel
 
-            Log.d("SupabaseRepository", "Channel created: realtime:public:apk_version")
+            Log.d("SupabaseRepository", "Channel created: $channelId")
 
             // Create flow for changes
             val flow = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
@@ -553,7 +565,8 @@ class SupabaseRepository @Inject constructor(
 
         try {
             // Connect first
-            supabaseConfig.realtime.connect()
+            // Use improved connection management
+            supabaseConfig.ensureRealtimeConnection()
             Log.d("SupabaseRepository", "Realtime connection for ScreenShot established")
 
             // Remove previous channel if exists
@@ -561,11 +574,12 @@ class SupabaseRepository @Inject constructor(
                 it.unsubscribe()
                 supabaseConfig.realtime.removeChannel(it)
             }
+            val channelId="realtime:public:device_screenshot_$deviceId"
 
-            val channel: RealtimeChannel = supabaseConfig.realtime.channel("realtime:public:device_screenshot")
+            val channel: RealtimeChannel = supabaseConfig.realtime.channel(channelId)
             deviceScreenCaputreChannel = channel
 
-            Log.d("SupabaseRepository", "Channel created: realtime:public:device_screenshot")
+            Log.d("SupabaseRepository", "Channel created: $channelId")
 
             // Create flow for changes
             val flow = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
@@ -574,15 +588,11 @@ class SupabaseRepository @Inject constructor(
             }
                 .filter { action ->
                     Log.d("SupabaseRepository", "ScreenCaputre Received action: $action")
-                    action is PostgresAction.Insert || action is PostgresAction.Update
+                    action  is PostgresAction.Update
                 }
                 .map { action ->
                     Log.d("SupabaseRepository", "ScreenCaputre Processing action: $action")
                     val record = when (action) {
-                        is PostgresAction.Insert -> {
-                            Log.d("SupabaseRepository", "ScreenCaputre Insert action record: ${action.record}")
-                            action.record
-                        }
                         is PostgresAction.Update -> {
                             Log.d("SupabaseRepository", "ScreenCaputre Update action record: ${action.record}")
                             action.record
@@ -665,8 +675,8 @@ class SupabaseRepository @Inject constructor(
                             Log.w("SupabaseRepository", "Error cleaning old channel: ${e.message}")
                         }
                     }
-
-                    val channel = supabaseConfig.realtime.channel("realtime:public:devices")
+                    val channelId="realtime:public:devices_$deviceId"
+                    val channel = supabaseConfig.realtime.channel(channelId)
                     deviceChannel = channel
 
                     // First, let's test if the device exists with a direct query
@@ -685,7 +695,9 @@ class SupabaseRepository @Inject constructor(
                                 Log.e("SupabaseRepository", "Direct query FAILED for deviceId $deviceId: ${error.message}", error)
                             }
                         )
-                    } catch (e: Exception) {
+                    }
+                    catch (e: Exception) {
+                        e.printStackTrace()
                         Log.e("SupabaseRepository", "Exception during direct device query: ${e.message}", e)
                     }
 
@@ -908,11 +920,11 @@ class SupabaseRepository @Inject constructor(
                         it.unsubscribe()
                         supabaseConfig.realtime.removeChannel(it)
                     }
-
-                    val channel = supabaseConfig.realtime.channel("realtime:public:schedule_json")
+                    val channelId="realtime:public:schedule_json_$deviceId"
+                    val channel = supabaseConfig.realtime.channel(channelId)
                     deviceChannelForSchedule = channel
 
-                    println("schedule channel name::realtime:public:schedule_json")
+                    println("schedule channel name::$channelId")
 
                     val gson = Gson()
 
