@@ -44,15 +44,7 @@ class AuthUseCase @Inject constructor(
         return supabaseRepository.getOtpData(deviceId)
     }
 
-    suspend fun subscribeToDeviceChanges(deviceId: String): Flow<Otp>{
-        return supabaseRepository.subscribeToDeviceChanges(deviceId)
-    }
-    suspend fun subscribeToScreenShotCaptured(deviceId: String) : Flow<ScreenCaptureInfo>{
-        return supabaseRepository.subscribeToScreenShotCaptured(deviceId)
-    }
-    suspend fun subscribeToApkVersionChanges() : Flow<UpdateInfo>{
-        return supabaseRepository.subscribeToApkVersionChanges()
-    }
+
     suspend fun getDeviceById(deviceId: String): Result<Devices?>{
         return supabaseRepository.getDeviceById(deviceId)
     }
@@ -61,9 +53,7 @@ class AuthUseCase @Inject constructor(
         return supabaseRepository.insertDeviceTelemetryData(deviceTelemetry)
     }
 
-    suspend fun subscribeToCheckDevicesForPlaylistUpdate(deviceId: String): Flow<Devices>{
-        return supabaseRepository.subscribeToCheckDevicesForPlaylistUpdate(deviceId)
-    }
+
 
     suspend fun getApkUpdateVersionData() : Result<UpdateInfo?>{
         return supabaseRepository.getApkUpdateVersionData()
@@ -75,22 +65,7 @@ class AuthUseCase @Inject constructor(
     }
 
 
-    suspend fun stopDeviceSubscription() {
-      supabaseRepository.stopDeviceSubscription()
-    }
 
-    suspend fun stopDeviceSubscriptionSchedule() {
-        supabaseRepository.stopDeviceSubscriptionForSchedule()
-    }
-    suspend fun stopApkVersionSubscription() {
-        supabaseRepository.stopAPKVersionSubscription()
-    }
-    suspend fun stopScreenCapturedSubscription() {
-        supabaseRepository.stopScreenCapturedSubscription()
-    }
-    suspend fun subscribeToCheckScheduleJsonUpdate(deviceId: String) : Flow<SupabaseRepository.ScheduleChange?>{
-        return supabaseRepository.subscribeToCheckScheduleJsonUpdated(deviceId)
-    }
 
     suspend fun getScheduleJsonTable(deviceId: String): Result<ScheduleJsonConfig?>{
         return supabaseRepository.getScheduleJsonTable(deviceId)

@@ -642,14 +642,14 @@ fun SettingsScreen(viewModel: AppViewModel) {
 
     // Generate OTP only once when the screen is displayed
     LaunchedEffect(deviceId) {
-        if (deviceId.isNotEmpty()) {
+        if (deviceId.isNotEmpty() && !state.isAuthenticated) {
             viewModel.generateDeviceOtp(context,deviceId, useSimpleQRFormat)
         }
     }
 
     // Subscribe to device changes only once when the screen is displayed
     LaunchedEffect(deviceId) {
-        if (deviceId.isNotEmpty()) {
+        if (deviceId.isNotEmpty() && !state.isAuthenticated) {
             viewModel.subscribeToDeviceChanges(context, deviceId)
         }
     }

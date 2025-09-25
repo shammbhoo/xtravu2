@@ -27,6 +27,7 @@ import io.github.jan.supabase.storage.storage
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.defaultRequest
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -120,6 +121,8 @@ class SupabaseConfig @Inject constructor() {
     private var isRealtimeConnected = false
     private var connectionAttempts = 0
     private val maxConnectionAttempts = 3
+    private var connectionJob: kotlinx.coroutines.Job? = null
+    private val connectionLock = Any()
     
     // Helper method to check realtime connection status
     fun isRealtimeConnected(): Boolean {
@@ -128,58 +131,78 @@ class SupabaseConfig @Inject constructor() {
     
     // Helper method to ensure realtime connection with retry logic
     suspend fun ensureRealtimeConnection() {
-        if (isRealtimeConnected) {
-            Log.d(TAG, "Realtime connection already established")
-            return
+        val shouldConnect = synchronized(connectionLock) {
+            if (isRealtimeConnected) {
+                Log.d(TAG, "Realtime connection already established")
+                return
+            }
+            
+            // Cancel any existing connection job
+            connectionJob?.cancel()
+            true
         }
         
-        connectionAttempts = 0
-        while (connectionAttempts < maxConnectionAttempts) {
-            try {
-                Log.d(TAG, "Connection attempt ${connectionAttempts + 1} for realtime")
-                
-                // Disconnect first to ensure clean state
+        if (!shouldConnect) return
+        
+        connectionJob = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            connectionAttempts = 0
+            while (connectionAttempts < maxConnectionAttempts && !isRealtimeConnected) {
                 try {
-                    realtime.disconnect()
-                    kotlinx.coroutines.delay(500)
+                    Log.d(TAG, "Connection attempt ${connectionAttempts + 1} for realtime")
+                    
+                    // Disconnect first to ensure clean state
+                    try {
+                        realtime.disconnect()
+                        kotlinx.coroutines.delay(500)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Error disconnecting before reconnect: ${e.message}")
+                    }
+                    
+                    // Connect with timeout
+                    realtime.connect()
+                    
+                    // Wait for connection to stabilize
+                    kotlinx.coroutines.delay(2000)
+                    
+                    // Test connection by creating a simple channel
+                    val testChannel = realtime.channel("test_connection_${System.currentTimeMillis()}")
+                    testChannel.subscribe(blockUntilSubscribed = true)
+                    testChannel.unsubscribe()
+                    realtime.removeChannel(testChannel)
+                    
+                    synchronized(connectionLock) {
+                        isRealtimeConnected = true
+                    }
+                    Log.d(TAG, "Realtime connection established successfully on attempt ${connectionAttempts + 1}")
+                    return@launch
+                    
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    Log.d(TAG, "Connection attempt cancelled (expected)")
+                    throw e // Re-throw cancellation to properly handle it
                 } catch (e: Exception) {
-                    Log.w(TAG, "Error disconnecting before reconnect: ${e.message}")
+                    connectionAttempts++
+                    Log.w(TAG, "Connection attempt ${connectionAttempts} failed: ${e.message}")
+                    
+                    // Mark as disconnected
+                    synchronized(connectionLock) {
+                        isRealtimeConnected = false
+                    }
+                    
+                    if (connectionAttempts >= maxConnectionAttempts) {
+                        Log.e(TAG, "Failed to establish realtime connection after $maxConnectionAttempts attempts")
+                        throw e
+                    }
+                    
+                    // Wait before retry with exponential backoff (2s, 4s, 8s)
+                    val delayMs = 2000L * (1 shl (connectionAttempts - 1))
+                    Log.d(TAG, "Retrying connection in ${delayMs}ms...")
+                    kotlinx.coroutines.delay(delayMs)
                 }
-                
-                // Connect with timeout
-                realtime.connect()
-                
-                // Wait for connection to stabilize
-                kotlinx.coroutines.delay(2000)
-                
-                // Test connection by creating a simple channel
-                val testChannel = realtime.channel("test_connection_${System.currentTimeMillis()}")
-                testChannel.subscribe(blockUntilSubscribed = true)
-                testChannel.unsubscribe()
-                realtime.removeChannel(testChannel)
-                
-                isRealtimeConnected = true
-                Log.d(TAG, "Realtime connection established successfully on attempt ${connectionAttempts + 1}")
-                return
-                
-            } catch (e: Exception) {
-                connectionAttempts++
-                Log.w(TAG, "Connection attempt ${connectionAttempts} failed: ${e.message}")
-                
-                // Mark as disconnected
-                isRealtimeConnected = false
-                
-                if (connectionAttempts >= maxConnectionAttempts) {
-                    Log.e(TAG, "Failed to establish realtime connection after $maxConnectionAttempts attempts")
-                    throw e
-                }
-                
-                // Wait before retry with exponential backoff (2s, 4s, 8s)
-                val delayMs = 2000L * (1 shl (connectionAttempts - 1))
-                Log.d(TAG, "Retrying connection in ${delayMs}ms...")
-                kotlinx.coroutines.delay(delayMs)
             }
         }
+        
+        // Wait for connection job to complete
+        connectionJob?.join()
     }
     
     // Wait for connection to be established
@@ -206,9 +229,15 @@ class SupabaseConfig @Inject constructor() {
     suspend fun forceReconnect() {
         try {
             Log.d(TAG, "Forcing realtime reconnection...")
-            isRealtimeConnected = false
-            connectionAttempts = 0
+            synchronized(connectionLock) {
+                isRealtimeConnected = false
+                connectionAttempts = 0
+                connectionJob?.cancel()
+            }
             ensureRealtimeConnection()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            Log.d(TAG, "Force reconnect cancelled (expected)")
+            throw e // Re-throw cancellation to properly handle it
         } catch (e: Exception) {
             Log.e(TAG, "Failed to force reconnect: ${e.message}", e)
             throw e
@@ -265,10 +294,25 @@ class SupabaseConfig @Inject constructor() {
             
             Log.d(TAG, "Connection health check passed")
             true
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            Log.d(TAG, "Connection health check cancelled (expected)")
+            throw e // Re-throw cancellation to properly handle it
         } catch (e: Exception) {
             Log.w(TAG, "Connection health check failed: ${e.message}")
-            isRealtimeConnected = false
+            synchronized(connectionLock) {
+                isRealtimeConnected = false
+            }
             false
+        }
+    }
+    
+    // Update connection state (for external synchronization)
+    fun updateConnectionState(connected: Boolean) {
+        synchronized(connectionLock) {
+            if (isRealtimeConnected != connected) {
+                Log.d(TAG, "Updating connection state: $isRealtimeConnected -> $connected")
+                isRealtimeConnected = connected
+            }
         }
     }
 } 

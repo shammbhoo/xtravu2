@@ -532,7 +532,8 @@ class MainActivity : ComponentActivity() {
             // appViewModel.onOverlayPermissionGranted()
         }
         
-        // Request install unknown apps permission after overlay permission
+        // Request install unknown apps permission after overlay permission is completed
+        Log.d("MainActivity", "🔧 Requesting install unknown apps permission after overlay permission granted")
         requestInstallPermissionIfNeeded()
     }
     
@@ -553,6 +554,9 @@ class MainActivity : ComponentActivity() {
      */
     private fun onInstallPermissionGranted() {
         Log.d("MainActivity", "🎉 Install permission granted - app updates can now be installed automatically")
+        // All required permissions are now granted
+        Log.d("MainActivity", "✅ Both overlay and install permissions are now granted")
+        
         // Check for any pending installations
         if (::updateManager.isInitialized) {
             updateManager.checkPendingInstallation(this)
@@ -566,6 +570,11 @@ class MainActivity : ComponentActivity() {
         Log.w("MainActivity", "⚠️ Install permission denied - app updates will need manual installation")
         // You can show a dialog or notification to inform the user
         // about the consequences of not having install permission
+        android.widget.Toast.makeText(
+            this,
+            "Install permission is required for automatic app updates. Please enable it in settings.",
+            android.widget.Toast.LENGTH_LONG
+        ).show()
     }
     
     /**
@@ -602,13 +611,15 @@ class MainActivity : ComponentActivity() {
     private fun requestInstallPermissionIfNeeded() {
         if (::updateManager.isInitialized) {
             if (!updateManager.canInstallPackages(this)) {
-                Log.d("MainActivity", "Requesting install unknown apps permission...")
+                Log.d("MainActivity", "🔧 Requesting install unknown apps permission...")
                 requestInstallPermission()
             } else {
-                Log.d("MainActivity", "Install unknown apps permission already granted")
+                Log.d("MainActivity", "✅ Install unknown apps permission already granted")
+                // If already granted, we can proceed
+                onInstallPermissionGranted()
             }
         } else {
-            Log.w("MainActivity", "UpdateManager not initialized, cannot check install permission")
+            Log.w("MainActivity", "❌ UpdateManager not initialized, cannot check install permission")
         }
     }
     

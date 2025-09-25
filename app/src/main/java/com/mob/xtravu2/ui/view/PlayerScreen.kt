@@ -349,45 +349,6 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
     val deviceId = viewModel.getDeviceId(context)
     Log.d("PlaylistModeScreen", "Device ID: $deviceId")
 
-
-
-    // Re-subscribe when device comes back from sleep mode
-    LaunchedEffect(Unit, state.isAuthenticated) {
-        // Monitor app lifecycle and re-establish subscriptions when needed
-        var consecutiveFailures = 0
-        val maxFailures = 3
-        
-        while (isActive) { // Use isActive to respect composition lifecycle
-            try {
-                delay(30000) // Check every 30 seconds
-                if (deviceId.isNotEmpty() && state.isAuthenticated) {
-                    Log.d("PlaylistModeScreen", "Checking subscription health... (attempt ${consecutiveFailures + 1})")
-                    viewModel.checkAndReconnectSubscriptions(context, deviceId)
-                    consecutiveFailures = 0 // Reset on successful check
-                } else {
-                    Log.d("PlaylistModeScreen", "Skipping subscription check - deviceId: ${deviceId.isNotEmpty()}, authenticated: ${state.isAuthenticated}")
-                }
-            } catch (e: Exception) {
-                // Check if this is a composition cancellation (expected when leaving screen)
-                if (e is kotlinx.coroutines.CancellationException) {
-                    Log.d("PlaylistModeScreen", "Subscription health check cancelled - leaving composition")
-                    break // Exit the loop gracefully
-                }
-                
-                e.printStackTrace()
-                consecutiveFailures++
-                Log.e("PlaylistModeScreen", "Error in subscription health check (failure $consecutiveFailures): ${e.message}", e)
-                
-                // If we have too many consecutive failures, increase the delay
-                if (consecutiveFailures >= maxFailures) {
-                    Log.w("PlaylistModeScreen", "Too many consecutive failures, increasing check interval to 2 minutes")
-                    delay(120000) // Wait 2 minutes before next check
-                    consecutiveFailures = 0 // Reset after extended delay
-                }
-            }
-        }
-    }
-
     LaunchedEffect(state.isAuthenticated,state.actionSubscribeAllChannelReqId) {
         if (state.isAuthenticated){
             val deviceId=viewModel.getDeviceId(context)
@@ -397,33 +358,6 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
 
     }
 
- /*   DisposableEffect(Unit) {
-        onDispose {
-            viewModel.stopDeviceSubscription()
-        }
-    }*/
-
-  /*  DisposableEffect(Unit) {
-        onDispose {
-            Log.d("PlayerScreen", "Stopping Apkversion subscription on dispose")
-            viewModel.stopApkVersionSubscription()
-        }
-    }*/
-    
-  /*  DisposableEffect(deviceId) {
-        onDispose {
-            Log.d("PlaylistModeScreen", "Stopping schedule subscription on dispose")
-            viewModel.stopDeviceSubscriptionSchedule()
-        }
-    }*/
-
-    /*DisposableEffect(Unit) {
-        onDispose {
-            Log.d("PlaylistModeScreen", "Stopping ScreenCaptured  subscription on dispose")
-            viewModel.stopScreenCapturedSubscription()
-        }
-    }
-*/
     // Debug: Log download state changes
     LaunchedEffect(state.isDownloading, state.downloadCompleted, state.downloadProgress) {
               Log.d("PlaylistModeScreen", "Download state changed - isDownloading: " +

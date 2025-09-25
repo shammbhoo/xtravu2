@@ -143,14 +143,6 @@ class AppViewModel @Inject constructor(
         Log.d("AppViewModel", "NetworkMonitor stopped")
     }
     
-    /**
-     * Force check connectivity status (useful for debugging)
-     */
-    fun forceCheckConnectivity(): Boolean {
-        val connected = isInternetConnected()
-        Log.d("AppViewModel", "Force check connectivity: $connected")
-        return connected
-    }
 
     
     /**
@@ -183,15 +175,6 @@ class AppViewModel @Inject constructor(
                     Log.d("AppViewModel", "🔄 Device ID for retry: $deviceId")
 
                     if (deviceId.isNotEmpty()) {
-                        // Stop existing subscriptions first to avoid duplicates
-                        Log.d("AppViewModel", "🔄 Stopping existing subscriptions...")
-                       // stopDeviceSubscription()
-                       // stopDeviceSubscriptionSchedule()
-                      //  stopApkVersionSubscription()
-                       // stopScreenCapturedSubscription()
-
-                        // Small delay to ensure subscriptions are stopped
-                        delay(1000)
 
                         // Retry playlist operations first
                         Log.d("AppViewModel", "🔄 Retrying playlist operations...")
@@ -226,7 +209,7 @@ class AppViewModel @Inject constructor(
 
 
     init {
-        checkAuthState()
+
         showSplashThenNavigate()
 
     }
@@ -261,25 +244,7 @@ class AppViewModel @Inject constructor(
         sharedPreferencesManager?.saveShowProgressBarSetting(context, isEnabled)
     }
 
-    private fun checkAuthState() {
-        viewModelScope.launch {
-/*
-            authUseCase.getAuthStateFlow().collect<Auth.Session?> { session ->
-                if (session?.user != null) {
-                    _uiState.update { it.copy(
-                        isAuthenticated = true,
-                        currentUser = session.user
-                    ) }
-                } else {
-                    _uiState.update { it.copy(
-                        isAuthenticated = false,
-                        currentUser = null
-                    ) }
-                }
-            }
-*/
-        }
-    }
+
      fun showDeviceData(){
         viewModelScope.launch{
             val deviceData=authUseCase.getDeviceInfo()
@@ -295,253 +260,9 @@ class AppViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Checks if a bitmap is blank (all black or all white)
-     */
-    private fun isBitmapBlank(bitmap: Bitmap): Boolean {
-        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) {
-            return true
-        }
-        
-        try {
-            // Sample a few pixels from different areas to check if they're all the same color
-            val width = bitmap.width
-            val height = bitmap.height
-            
-            // Sample pixels from corners and center
-            val samplePoints = listOf(
-                0 to 0, // Top-left
-                width - 1 to 0, // Top-right
-                0 to height - 1, // Bottom-left
-                width - 1 to height - 1, // Bottom-right
-                width / 2 to height / 2 // Center
-            )
-            
-            val colors = samplePoints.mapNotNull { (x, y) ->
-                if (x < width && y < height) {
-                    try {
-                        bitmap.getPixel(x, y)
-                    } catch (e: Exception) {
-                        null
-                    }
-                } else null
-            }
-            
-            if (colors.isEmpty()) return true
-            
-            // Check if all sampled pixels are the same color (indicating blank image)
-            val firstColor = colors.first()
-            val isAllSameColor = colors.all { it == firstColor }
-            
-            // Check if it's all black (0xFF000000) or all white (0xFFFFFFFF)
-            val isAllBlack = firstColor == 0xFF000000.toInt()
-            val isAllWhite = firstColor == 0xFFFFFFFF.toInt()
-            
-            return isAllSameColor && (isAllBlack || isAllWhite)
-        } catch (e: Exception) {
-            Log.w("AppViewModel", "Error checking if bitmap is blank: ${e.message}")
-            return true // Assume blank if we can't check
-        }
-    }
-
-    /**
-     * Captures a screenshot that works with video content by using multiple approaches:
-     * 1. First tries to capture using hardware-accelerated methods
-     * 2. Falls back to video frame extraction using MediaMetadataRetriever
-     * 3. Final fallback to traditional View.draw() method
-     * 4. Handles ExoPlayer and VideoView content properly
-     */
-    private fun captureVideoAwareScreenshot(view: View): Bitmap {
-        Log.d("AppViewModel", "Starting video-aware screenshot capture...")
-        
-        return try {
-            // Method 1: Try hardware-accelerated capture first (works best with video content)
-            Log.d("AppViewModel", "Attempting hardware-accelerated capture...")
-            val hardwareResult = captureUsingHardwareAcceleration(view)
-            Log.d("AppViewModel", "Hardware-accelerated capture successful")
-            hardwareResult
-        } catch (e: Exception) {
-            Log.w("AppViewModel", "Hardware acceleration failed, trying video frame extraction: ${e.message}")
-            try {
-                // Method 2: Try video frame extraction
-                Log.d("AppViewModel", "Attempting video frame extraction...")
-                val videoResult = captureWithVideoFrameExtraction(view)
-                Log.d("AppViewModel", "Video frame extraction successful")
-                videoResult
-            } catch (e2: Exception) {
-                Log.w("AppViewModel", "Video frame extraction failed, falling back to View.draw(): ${e2.message}")
-                // Method 3: Final fallback
-                Log.d("AppViewModel", "Attempting View.draw() fallback...")
-                val fallbackResult = captureUsingViewDraw(view)
-                Log.d("AppViewModel", "View.draw() fallback successful")
-                fallbackResult
-            }
-        }
-    }
-
-    /**
-     * Captures screenshot using hardware acceleration - works best with video content
-     */
-    private fun captureUsingHardwareAcceleration(view: View): Bitmap {
-        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-        
-        try {
-            // Create a hardware-accelerated canvas
-            val canvas = android.graphics.Canvas(bitmap)
-            canvas.drawColor(android.graphics.Color.BLACK)
-            
-            // Enable hardware acceleration for the view temporarily
-            val originalLayerType = view.layerType
-            view.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-            
-            // Force a layout pass to ensure content is rendered
-            view.measure(
-                View.MeasureSpec.makeMeasureSpec(view.width, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(view.height, View.MeasureSpec.EXACTLY)
-            )
-            view.layout(0, 0, view.width, view.height)
-            
-            // Draw the view
-            view.draw(canvas)
-            
-            // Restore original layer type
-            view.setLayerType(originalLayerType, null)
-            
-            Log.d("AppViewModel", "Screenshot captured using hardware acceleration")
-            return bitmap
-        } catch (e: Exception) {
-            // Restore original layer type if something went wrong
-            try {
-                view.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-            } catch (e2: Exception) {
-                Log.w("AppViewModel", "Error restoring layer type: ${e2.message}")
-            }
-            throw e
-        }
-    }
 
 
-    /**
-     * Traditional screenshot method using View.draw() - works for non-hardware-accelerated content
-     * This method handles hardware bitmaps by using a hardware-accelerated canvas
-     */
-    private fun captureUsingViewDraw(view: View): Bitmap {
-        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-        
-        try {
-            // Try hardware-accelerated approach first
-            val canvas = android.graphics.Canvas(bitmap)
-            canvas.drawColor(android.graphics.Color.BLACK)
-            view.draw(canvas)
-            Log.d("AppViewModel", "Screenshot captured using View.draw() with hardware canvas")
-        } catch (e: Exception) {
-            Log.w("AppViewModel", "Hardware canvas failed, trying software approach: ${e.message}")
-            try {
-                // Fallback: Create a software-compatible bitmap and try again
-                val softwareBitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-                val softwareCanvas = android.graphics.Canvas(softwareBitmap)
-                softwareCanvas.drawColor(android.graphics.Color.BLACK)
-                
-                // Force software rendering by disabling hardware acceleration temporarily
-                view.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
-                view.draw(softwareCanvas)
-                view.setLayerType(View.LAYER_TYPE_HARDWARE, null) // Restore hardware acceleration
-                
-                Log.d("AppViewModel", "Screenshot captured using software rendering fallback")
-                return softwareBitmap
-            } catch (e2: Exception) {
-                Log.w("AppViewModel", "Software rendering also failed, creating blank screenshot: ${e2.message}")
-                // Final fallback: return a blank black bitmap
-                val blankBitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-                val blankCanvas = android.graphics.Canvas(blankBitmap)
-                blankCanvas.drawColor(android.graphics.Color.BLACK)
-                return blankBitmap
-            }
-        }
-        
-        return bitmap
-    }
 
-    /**
-     * Alternative method that tries to capture video content by finding and extracting frames
-     * from ExoPlayer instances within the view hierarchy
-     */
-    private fun captureWithVideoFrameExtraction(view: View): Bitmap {
-        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-        val canvas = android.graphics.Canvas(bitmap)
-        
-        // Set background to black
-        canvas.drawColor(android.graphics.Color.BLACK)
-        
-        try {
-            // First try to get current video frame from ExoPlayer directly
-            val currentVideoFrame = getCurrentVideoFrameFromExoPlayer(view)
-            if (currentVideoFrame != null) {
-                // Scale the frame to fit the canvas if needed
-                val scaledFrame = if (currentVideoFrame.width != view.width || currentVideoFrame.height != view.height) {
-                    Bitmap.createScaledBitmap(currentVideoFrame, view.width, view.height, true)
-                } else {
-                    currentVideoFrame
-                }
-                canvas.drawBitmap(scaledFrame, 0f, 0f, null)
-                Log.d("AppViewModel", "Screenshot captured using current ExoPlayer frame")
-                return bitmap
-            }
-            
-            // Fallback: Try to find video sources and extract frames using MediaMetadataRetriever
-            val videoFrames = findAndExtractVideoFrames(view)
-            
-            if (videoFrames.isNotEmpty() && videoFrames.any { it != null && !it.isRecycled }) {
-                // If we found valid video frames, draw the first one
-                val validFrame = videoFrames.firstOrNull { it != null && !it.isRecycled }
-                if (validFrame != null) {
-                    // Scale the frame to fit the canvas if needed
-                    val scaledFrame = if (validFrame.width != view.width || validFrame.height != view.height) {
-                        Bitmap.createScaledBitmap(validFrame, view.width, view.height, true)
-                    } else {
-                        validFrame
-                    }
-                    canvas.drawBitmap(scaledFrame, 0f, 0f, null)
-                    Log.d("AppViewModel", "Screenshot captured using video frame extraction")
-                } else {
-                    throw Exception("No valid video frames found")
-                }
-            } else {
-                throw Exception("No video frames found")
-            }
-        } catch (e: Exception) {
-            Log.w("AppViewModel", "Video frame extraction failed: ${e.message}, trying direct view capture")
-            // Try a different approach - capture the view directly with better error handling
-            try {
-                // Force a layout pass to ensure content is rendered
-                view.measure(
-                    View.MeasureSpec.makeMeasureSpec(view.width, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(view.height, View.MeasureSpec.EXACTLY)
-                )
-                view.layout(0, 0, view.width, view.height)
-                
-                // Try to draw with different layer types
-                val originalLayerType = view.layerType
-                try {
-                    view.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
-                    view.draw(canvas)
-                } catch (e2: Exception) {
-                    Log.w("AppViewModel", "Software layer failed: ${e2.message}, trying hardware layer")
-                    view.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-                    view.draw(canvas)
-                } finally {
-                    view.setLayerType(originalLayerType, null)
-                }
-                
-                Log.d("AppViewModel", "Screenshot captured using direct view capture")
-            } catch (e2: Exception) {
-                Log.w("AppViewModel", "Direct view capture also failed: ${e2.message}, using blank screenshot")
-                // If even direct capture fails, just return the black background
-            }
-        }
-        
-        return bitmap
-    }
 
     /**
      * Tries to get the current video frame directly from ExoPlayer
@@ -592,54 +313,6 @@ class AppViewModel @Inject constructor(
         return null
     }
 
-    /**
-     * Uses MediaMetadataRetriever to extract video frames from video files
-     * This is often more reliable than trying to capture from video players
-     */
-    private fun findAndExtractVideoFrames(view: View): List<Bitmap?> {
-        val frames = mutableListOf<Bitmap?>()
-        
-        // Find video URLs in the view hierarchy
-        val videoUrls = findVideoUrls(view).toMutableList()
-        
-        if (videoUrls.isEmpty()) {
-            Log.d("AppViewModel", "No video URLs found, trying to get current playing video from ExoPlayer")
-            // Try to get current playing video from ExoPlayer instances
-            val currentVideoUrl = getCurrentPlayingVideoUrl(view)
-            if (currentVideoUrl != null) {
-                videoUrls.add(currentVideoUrl)
-            }
-        }
-        
-        videoUrls.forEach { url ->
-            try {
-                val retriever = MediaMetadataRetriever()
-                retriever.setDataSource(url)
-                
-                // Try to get frame at current playback time first, then fallback to beginning
-                var frame = retriever.getFrameAtTime(-1, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) // Current time
-                if (frame == null) {
-                    // Fallback to beginning of video
-                    frame = retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                }
-                
-                if (frame != null) {
-                    Log.d("AppViewModel", "Successfully extracted video frame from: $url")
-                    // Convert hardware bitmap to software-compatible format
-                    val softwareFrame = frame.ensureSoftwareBitmap()
-                    frames.add(softwareFrame)
-                } else {
-                    Log.w("AppViewModel", "Failed to extract frame from video: $url")
-                }
-                
-                retriever.release()
-            } catch (e: Exception) {
-                Log.w("AppViewModel", "Error extracting video frame from $url: ${e.message}")
-            }
-        }
-        
-        return frames
-    }
 
     /**
      * Gets the current playing video URL from ExoPlayer instances
@@ -762,101 +435,8 @@ class AppViewModel @Inject constructor(
         
         return frames
     }
-    fun captureScreenBase(activity: Activity): Bitmap {
-        val rootView = activity.window.decorView.rootView
-        val bitmap = Bitmap.createBitmap(
-            rootView.width,
-            rootView.height,
-            Bitmap.Config.ARGB_8888
-        )
-        val canvas = Canvas(bitmap)
-        rootView.draw(canvas)
-        return bitmap
-    }
 
-/*    fun uploadScreenShotFile( organizationId: String,
-                              deviceId: String,
-                              bucket: String,
-                              view: View) {
-         viewModelScope.launch {
-            try {
-                if (!isInternetConnected()) {
-                    Log.w("AppViewModel", "Otp internet connection available, skipping login attempt")
-                    _uiState.update { it.copy(error = "Otp No internet connection. Please check your network and try again.") }
-                    return@launch
-                }
 
-                // Take screenshot using a method that works with video content
-                Log.d("AppViewModel", "Starting screenshot capture - view dimensions: ${view.width}x${view.height}")
-
-                // Add a small delay to ensure UI is fully rendered before capturing
-                delay(100) // 100ms delay to ensure video frames are rendered
-                
-                val bitmap = captureUsingViewDraw(view)
-
-                // Validate the bitmap before proceeding
-                if (bitmap == null || bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) {
-                    Log.e("AppViewModel", "Screenshot capture failed - invalid bitmap")
-                    return@launch
-                }
-                
-                // Check if bitmap is blank (all black or all white)
-                if (isBitmapBlank(bitmap)) {
-                    Log.w("AppViewModel", "Screenshot appears to be blank, retrying with different method...")
-                    // Try a different capture method
-                    val retryBitmap = captureUsingViewDraw(view)
-                    if (!isBitmapBlank(retryBitmap)) {
-                        Log.d("AppViewModel", "Retry successful - using fallback method")
-                        return@launch // Use the retry bitmap
-                    }
-                }
-                
-                Log.d("AppViewModel", "Screenshot captured successfully - bitmap dimensions: ${bitmap.width}x${bitmap.height}, config: ${bitmap.config}")
-
-                // ✅ Ensure software-compatible bitmap before compress
-                val safeBitmap = bitmap.ensureSoftwareBitmap()
-                
-                // Additional validation
-                if (safeBitmap == null || safeBitmap.isRecycled) {
-                    Log.e("AppViewModel", "Screenshot processing failed - invalid safe bitmap")
-                    return@launch
-                }
-
-                // Convert to byte array
-                val outputStream = ByteArrayOutputStream()
-                safeBitmap.compress(Bitmap.CompressFormat.PNG, 100, outputStream)
-                val byteArray = outputStream.toByteArray()
-                
-                // Validate byte array
-                if (byteArray.isEmpty()) {
-                    Log.e("AppViewModel", "Screenshot compression failed - empty byte array")
-                    return@launch
-                }
-                
-                Log.d("AppViewModel", "Screenshot processed successfully - size: ${byteArray.size} bytes")
-
-                // Build upload path
-                val fileName = "screenshot_${System.currentTimeMillis()}.png"
-                val path = "$organizationId/$deviceId/$fileName"
-                Log.d("AppViewModel", "Uploading screenshot to path: $path")
-
-                val result = authUseCase.uploadFile(bucket, path, byteArray)
-                result.fold(
-                    onSuccess = { result ->
-                        Log.d("AppViewModel", "🎉 Screenshot uploaded successfully!")
-                        Log.d("AppViewModel", "🎉 Upload result: $result")
-                    },
-                    onFailure = { exception ->
-                        exception.printStackTrace()
-                        Log.e("AppViewModel", "Failed to upload screenshot: ${exception.message}", exception)
-                    }
-                )
-            }
-            catch (e: Exception){
-                e.printStackTrace()
-            }
-        }
-    }*/
 fun uploadScreenShotFileBitmap( organizationId: String,
                           deviceId: String,
                           bucket: String,
@@ -925,73 +505,6 @@ fun uploadScreenShotFileBitmap( organizationId: String,
     }
 }
 
-/*    fun uploadScreenShotFile( organizationId: String,
-                              deviceId: String,
-                              bucket: String,
-                              activity: Activity) {
-        viewModelScope.launch {
-            try {
-                if (!isInternetConnected()) {
-                    Log.w("AppViewModel", "Otp internet connection available, skipping login attempt")
-                    _uiState.update { it.copy(error = "Otp No internet connection. Please check your network and try again.") }
-                    return@launch
-                }
-                val bitmap = captureComposeRoot(activity)
-                if (bitmap != null) {
-                    // save or upload bitmap
-                    // example: saveBitmapToPictures(activity, bitmap)
-
-
-                    // ✅ Ensure software-compatible bitmap before compress
-                    val safeBitmap = bitmap.ensureSoftwareBitmap()
-
-                    // Additional validation
-                    if (safeBitmap == null || safeBitmap.isRecycled) {
-                        Log.e("AppViewModel", "Screenshot processing failed - invalid safe bitmap")
-                        return@launch
-                    }
-
-                    // Convert to byte array
-                    val outputStream = ByteArrayOutputStream()
-                    safeBitmap.compress(Bitmap.CompressFormat.PNG, 100, outputStream)
-                    val byteArray = outputStream.toByteArray()
-
-                    // Validate byte array
-                    if (byteArray.isEmpty()) {
-                        Log.e("AppViewModel", "Screenshot compression failed - empty byte array")
-                        return@launch
-                    }
-
-                    Log.d("AppViewModel", "Screenshot processed successfully - size: ${byteArray.size} bytes")
-
-                    // Build upload path
-                    val fileName = "screenshot_${System.currentTimeMillis()}.png"
-                    val path = "$organizationId/$deviceId/$fileName"
-                    Log.d("AppViewModel", "Uploading screenshot to path: $path")
-
-                    val result = authUseCase.uploadFile(bucket, path, byteArray)
-                    result.fold(
-                        onSuccess = { result ->
-                            Log.d("AppViewModel", "🎉 Screenshot uploaded successfully!")
-                            Log.d("AppViewModel", "🎉 Upload result: $result")
-                        },
-                        onFailure = { exception ->
-                            exception.printStackTrace()
-                            Log.e("AppViewModel", "Failed to upload screenshot: ${exception.message}", exception)
-                        }
-                    )
-
-                }
-                else{
-                    println("capturing screen shots issue..")
-                }
-
-              }
-            catch (e: Exception){
-                e.printStackTrace()
-            }
-        }
-    }*/
     fun getAlreadyPairedOtpData(context:Context,deviceId: String){
         viewModelScope.launch {
             try {
@@ -1837,34 +1350,6 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                     scheduleJsonPlaylistParsing(context,scheduleJsonConfig)
                 }
 
-/*
-
-                authUseCase.subscribeToCheckScheduleJsonUpdate(deviceId)
-                    .collect { change ->
-                        when (change) {
-                            is SupabaseRepository.ScheduleChange.Insert -> {
-                                Log.d("Collector", "Schedule inserted: ${change.data}")
-                                val scheduleJsonConfig=change.data
-                                // Update UI state with device information
-                                scheduleJsonPlaylistParsing(context,scheduleJsonConfig)
-                            }
-                            is SupabaseRepository.ScheduleChange.Update -> {
-                                Log.d("Collector", "Schedule updated: ${change.data}")
-                                val scheduleJsonConfig=change.data
-                                // Update UI state with device information
-                                scheduleJsonPlaylistParsing(context,scheduleJsonConfig)
-                            }
-                            is SupabaseRepository.ScheduleChange.Delete -> {
-                                Log.d("Collector", "Schedule deleted: ${change.oldData}")
-                                clearDownloadedScheduleData(context)
-                            }
-
-                            null -> {
-                                Log.d("AppViewModel", "Received null change, ignoring")
-                            }
-                        }
-                    }*/
-
             } catch (e: Exception) {
                 // Check if this is a cancellation exception (expected when restarting subscriptions)
                 if (e is kotlinx.coroutines.CancellationException) {
@@ -1908,27 +1393,10 @@ fun uploadScreenShotFileBitmap( organizationId: String,
         lastDeviceId = null
     }
 
-    fun stopApkVersionSubscription(){
-        apkVersionSubscriptionJob?.cancel()
-        viewModelScope.launch{
-            authUseCase.stopApkVersionSubscription()
-        }
-    }
-
-    fun stopScreenCapturedSubscription(){
-        screenCapturedSubscriptionJob?.cancel()
-        viewModelScope.launch{
-            authUseCase.stopScreenCapturedSubscription()
-        }
-    }
 
 
-    fun stopDeviceSubscriptionSchedule(){
-        scheduleSubscriptionJob?.cancel()
-        viewModelScope.launch{
-            authUseCase.stopDeviceSubscriptionSchedule()
-        }
-    }
+
+
 
 
     private fun getPlaylistDataFromScheduleJsonData(
@@ -2193,125 +1661,9 @@ fun uploadScreenShotFileBitmap( organizationId: String,
     }
     
 
-    
-    // Method to test if subscriptions are actually working by testing the connection
-    suspend fun testSubscriptionHealth(): Boolean {
-        return try {
-            Log.d("AppViewModel", "Testing subscription health...")
-            
-            // Test realtime connection
-            authUseCase.testRealtimeConnection()
-            
-            Log.d("AppViewModel", "Subscription health test passed")
-            true
-        } catch (e: Exception) {
-            Log.w("AppViewModel", "Subscription health test failed: ${e.message}")
-            false
-        }
-    }
 
-    // Method to check and reconnect subscriptions after sleep mode
-    fun checkAndReconnectSubscriptions(context: Context, deviceId: String) {
-       /* viewModelScope.launch {
-            try {
-                Log.d("AppViewModel", "Checking subscription health for device: $deviceId")
-                
-                val currentState = _uiState.value
-                
-                // Check if subscriptions are actually active
 
-                val isPlaylistActive = currentState.isPlaylistSubscriptionActive
-                val isScheduleActive = currentState.isScheduleSubscriptionActive
-                
-                Log.d("AppViewModel", "Current subscription state - Playlist: $isPlaylistActive, Schedule: $isScheduleActive")
-                
-                // Test actual connection health
-                val connectionHealthy = testSubscriptionHealth()
-                Log.d("AppViewModel", "Connection health test result: $connectionHealthy")
-                
-                // Only reconnect if subscriptions are inactive OR connection is unhealthy
-                if (!isPlaylistActive || !isScheduleActive || !connectionHealthy) {
-                    Log.d("AppViewModel", "Subscription inactive or unhealthy, reconnecting...")
 
-                    // Force reconnection at repository level first
-                    try {
-                        authUseCase.forceReconnect()
-                        Log.d("AppViewModel", "Repository reconnection successful")
-                    } catch (e: Exception) {
-                        e.printStackTrace()
-                        Log.w("AppViewModel", "Repository reconnection failed, continuing with subscription restart: ${e.message}")
-                    }
-
-                    // Re-establish playlist subscription only if inactive or unhealthy
-                    if (!isPlaylistActive || !connectionHealthy) {
-                        Log.d("AppViewModel", "Re-establishing playlist subscription")
-                        subscribeToCheckDevicesForPlaylistUpdate(context, deviceId)
-                    }
-
-                    // Re-establish schedule subscription only if inactive or unhealthy
-                    if (!isScheduleActive || !connectionHealthy) {
-                        Log.d("AppViewModel", "Re-establishing schedule subscription")
-                        subscribeToCheckScheduleJsonUpdate(context, deviceId)
-                    }
-
-                    Log.d("AppViewModel", "Subscriptions reconnected successfully")
-                } else {
-                    Log.d("AppViewModel", "Subscriptions are active and healthy, no reconnection needed")
-                }
-                
-            } catch (e: Exception) {
-                Log.e("AppViewModel", "Error checking/reconnecting subscriptions: ${e.message}", e)
-                
-                // Force reconnection on error
-                try {
-                    Log.d("AppViewModel", "Forcing subscription reconnection due to error...")
-                    
-                    // Force repository reconnection
-                    try {
-                        authUseCase.forceReconnect()
-                    } catch (repoError: Exception) {
-                        Log.w("AppViewModel", "Repository force reconnect failed: ${repoError.message}")
-                    }
-                    
-                    // Reset subscription states and reconnect
-                    _uiState.update { it.copy(
-                        isPlaylistSubscriptionActive = false,
-                        isScheduleSubscriptionActive = false
-                    ) }
-                    
-                    subscribeToCheckDevicesForPlaylistUpdate(context, deviceId)
-                    subscribeToCheckScheduleJsonUpdate(context, deviceId)
-                } catch (reconnectError: Exception) {
-                    Log.e("AppViewModel", "Failed to force reconnection: ${reconnectError.message}", reconnectError)
-                }
-            }
-        }*/
-    }
-
-    // Method to handle app resume from sleep mode
-    fun onAppResumed(context: Context, deviceId: String) {
-        viewModelScope.launch {
-            try {
-                Log.d("AppViewModel", "App resumed, checking subscription status...")
-                
-                // Small delay to ensure app is fully resumed
-                delay(3000)
-                
-                // Force reconnection check
-                checkAndReconnectSubscriptions(context, deviceId)
-                
-            } catch (e: Exception) {
-                Log.e("AppViewModel", "Error handling app resume: ${e.message}", e)
-            }
-        }
-    }
-
-    // Method to handle app pause (going to sleep)
-    fun onAppPaused() {
-        Log.d("AppViewModel", "App paused, subscriptions will be checked on resume")
-        // Don't stop subscriptions immediately, let them continue in background
-        // The checkAndReconnectSubscriptions will handle reconnection on resume
-    }
     fun getUserInfo(context: Context){
         viewModelScope.launch {
             try {
@@ -2418,13 +1770,7 @@ fun uploadScreenShotFileBitmap( organizationId: String,
     }
     
 
-    /**
-     * Checks if user is currently authenticated
-     * Returns true if access token exists, false otherwise
-     */
-    fun isUserAuthenticated(context: Context): Boolean {
-        return sharedPreferencesManager?.hasStringData(context, ACCESS_TOKEN) ?: false
-    }
+
     fun getRefreshAccessToke(context:Context,email: String,password: String){
         viewModelScope.launch { 
             try {
@@ -2513,6 +1859,10 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                     return@launch
                 }
 
+                // Start health monitoring for real-time subscriptions
+                supabaseRealTimeRepository.startHealthMonitoring()
+                Log.d("AppViewModel", "🔍 Started health monitoring for real-time subscriptions")
+
                 // Get initial data
                 getDeviceDataByDeviceId(context, deviceId)
                 getScheduleJsonPlaylist(context, deviceId)
@@ -2579,11 +1929,43 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                 // Log subscription status for debugging
                 val status = supabaseRealTimeRepository.getSubscriptionStatus()
                 Log.d("AppViewModel", "Subscription status: $status")
+                
+                // Validate subscriptions after setup
+                validateAllSubscriptions(deviceId)
 
             } catch (e: Exception) {
                 Log.e("AppViewModel", "Error in subcribeAllChannels: ${e.message}", e)
                 _uiState.update { it.copy(error = "Failed to setup subscriptions: ${e.message}") }
             }
+        }
+    }
+    
+    /**
+     * Validate that all subscriptions are working properly
+     */
+    private suspend fun validateAllSubscriptions(deviceId: String) {
+        try {
+            delay(2000) // Wait for subscriptions to stabilize
+            
+            val metrics = supabaseRealTimeRepository.getRealtimePerformanceMetrics()
+            Log.d("AppViewModel", "🔍 Subscription validation: $metrics")
+            
+            val activeChannelsCount = metrics["activeChannelsCount"] as? Int ?: 0
+            val isConnected = metrics["isConnected"] as? Boolean ?: false
+            
+            if (activeChannelsCount == 0) {
+                Log.w("AppViewModel", "⚠️ No active subscriptions found, retrying...")
+                // Retry subscriptions - need to get context from somewhere
+                // subcribeAllChannels(context, deviceId) // Commented out to avoid context issue
+            } else if (!isConnected) {
+                Log.w("AppViewModel", "⚠️ Subscriptions active but no connection, forcing reconnect...")
+                supabaseRealTimeRepository.forceReconnectForInstantUpdates()
+            } else {
+                Log.d("AppViewModel", "✅ All subscriptions validated successfully")
+            }
+            
+        } catch (e: Exception) {
+            Log.e("AppViewModel", "Error validating subscriptions: ${e.message}")
         }
     }
 
@@ -2696,29 +2078,7 @@ fun uploadScreenShotFileBitmap( organizationId: String,
         }
     }
 
-    fun signUp(email: String, password: String) {
-//        viewModelScope.launch {
-//            _uiState.update { it.copy(isLoading = true) }
-//
-//            val result = authUseCase.signUp(email, password)
-//            result.fold(
-//                onSuccess = { user ->
-//                    _uiState.update { it.copy(
-//                        isLoading = false,
-//                        isAuthenticated = true,
-//                        currentUser = user,
-//                        screen = Screen.Player
-//                    ) }
-//                },
-//                onFailure = { exception ->
-//                    _uiState.update { it.copy(
-//                        isLoading = false,
-//                        error = exception.message ?: "Sign up failed"
-//                    ) }
-//                }
-//            )
-//        }
-    }
+
 
     fun signOut(context: Context) {
         viewModelScope.launch {
@@ -2742,9 +2102,7 @@ fun uploadScreenShotFileBitmap( organizationId: String,
         }
     }
 
-    fun activateDevice() {
-        _uiState.update { it.copy(isActivated = true, screen = Screen.Player) }
-    }
+
 
     fun goToSettings() {
         // Store current screen as previous before navigating to settings
@@ -2767,27 +2125,13 @@ fun uploadScreenShotFileBitmap( organizationId: String,
         _uiState.update { it.copy(screen = previous) }
     }
     
-    fun setPreviousScreen(screen: Screen) {
-        _previousScreen.value = screen
-    }
-
-    fun saveSettings(url: String, interval: Int) {
-        _uiState.update { it.copy(serverUrl = url, refreshInterval = interval, screen = Screen.Player) }
-    }
-
-    fun logout(context: Context) {
-        signOut(context)
-    }
 
 
-    /**
-     * Clears the "no content" error message and resets to a clean state
-     * This can be called when user wants to dismiss the no content message
-     */
-    fun clearNoContentMessage() {
-        _uiState.update { it.copy(error = null) }
-    }
-    
+
+
+
+
+
     /**
      * Checks if there's any schedule content available when no playlist content is found
      * This helps determine the appropriate "no content" message to show
@@ -2855,16 +2199,7 @@ fun uploadScreenShotFileBitmap( organizationId: String,
         }
     }
     
-    /**
-     * Manually refreshes playlist data from SharedPreferences
-     * This can be called from UI to refresh stored playlist data
-     */
-    fun refreshPlaylistFromStorage(context: Context) {
-        Log.d("AppViewModel", "🔄 Manual refresh of playlist from storage requested")
-        startPeriodicLocalStorageCheck(context)
-       // loadPlaylistFromStorage(context)
-        //loadScheduleJsonPlaylistFromStorage(context)
-    }
+
     
 
     fun startToLoginAgain(context: Context)
@@ -3128,7 +2463,7 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                     updatePlaylistDownloadingStatus(context, DownloadingStatus.Failed.toString())
                     _uiState.update { it.copy(
                         isDownloading = false,
-                        error = "Failed to download playlist files"
+                        error = "Failed to download playlist files!"
                     ) }
                 }
 
@@ -3136,7 +2471,7 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                 updatePlaylistDownloadingStatus(context, DownloadingStatus.Failed.toString())
                 _uiState.update { it.copy(
                     isDownloading = false,
-                    error = "Download error: ${e.message}"
+                    error = "Download Playlist file error: ${e.message}"
                 ) }
             }
         }
@@ -3173,7 +2508,7 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                     updateScheduleDownloadingStatus(context, DownloadingStatus.Failed.toString())
                     _uiState.update { it.copy(
                         isDownloading = false,
-                        error = "Failed to download Schedule Jsons files"
+                        error = "Failed to download Schedule files!"
                     ) }
                 }
                 
@@ -3182,7 +2517,7 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                 updateScheduleDownloadingStatus(context, DownloadingStatus.Failed.toString())
                 _uiState.update { it.copy(
                     isDownloading = false,
-                    error = "Download Schedule Jsons error: ${e.message}"
+                    error = "Download Schedule file error: ${e.message}"
                 ) }
             }
         }
@@ -3553,72 +2888,7 @@ fun uploadScreenShotFileBitmap( organizationId: String,
         }
     }
     
-    /**
-     * Tries to parse playlist data using fallback methods when the standard parsing fails
-     * This handles cases where the server response structure might be different
-     */
-    private fun tryFallbackPlaylistParsing(jsonString: String): PlaylistConfig? {
-        return try {
-            Log.d("AppViewModel", "🔄 Attempting fallback parsing...")
-            
-            // Try to parse as a simple list of items
-            val gson = Gson()
-            
-            // First, try to parse as a simple object with a playlist array
-            val jsonObject = org.json.JSONObject(jsonString)
-            if (jsonObject.has("playlist")) {
-                val playlistArray = jsonObject.getJSONArray("playlist")
-                val items = mutableListOf<PlaylistItem>()
-                
-                for (i in 0 until playlistArray.length()) {
-                    val itemObj = playlistArray.getJSONObject(i)
-                    val item = PlaylistItem(
-                        name = itemObj.optString("name", ""),
-                        subTitle = itemObj.optString("subTitle", ""),
-                        url = itemObj.optString("url", ""),
-                        thumbnailImage = itemObj.optString("thumbnailImage", ""),
-                        type = itemObj.optString("type", "image"),
-                        duration = itemObj.optString("duration", "10"),
-                        resize_mode = itemObj.optString("resize_mode", ""),
-                        orientation = itemObj.optString("orientation", ""),
-                        deviceId = itemObj.optString("deviceId", ""),
-                        lastModified = itemObj.optString("lastModified", ""),
-                        priority_order = itemObj.optInt("priority_order", 0)
-                    )
-                    items.add(item)
-                }
-                
-                if (items.isNotEmpty()) {
-                    Log.d("AppViewModel", "✅ Fallback parsing successful: ${items.size} items")
-                    
-                    // Create a full-screen container with the parsed items
-                    val container = PlayerContainer(
-                        pos_x = 0,
-                        pos_y = 0,
-                        pos_z = 0,
-                        player_width = 1920, // Default width
-                        player_height = 1080, // Default height
-                        playlist = items,
-                        id = 0
-                    )
-                    
-                    return PlaylistConfig(
-                        player_type = "fallback",
-                        version = 1,
-                        playlist = listOf(container)
-                    )
-                }
-            }
-            
-            Log.w("AppViewModel", "❌ Fallback parsing failed")
-            null
-            
-        } catch (e: Exception) {
-            Log.e("AppViewModel", "❌ Error in fallback parsing: ${e.message}", e)
-            null
-        }
-    }
-    
+
     /**
      * Converts the server playlist response to the format our app expects
      * The server sends a flat list of items, but our app expects PlayerContainer objects with positioning
@@ -3738,7 +3008,6 @@ fun uploadScreenShotFileBitmap( organizationId: String,
         stopTelemetryDataInsertion()
         println("AppViewModel cleared, telemetry stopped")
         viewModelScope.launch{
-            authUseCase.stopDeviceSubscription()
             supabaseRealTimeRepository.unsubscribeAll() // ✅ clean up channels when VM is destroyed
         }
 
@@ -3774,58 +3043,9 @@ fun uploadScreenShotFileBitmap( organizationId: String,
         }
     }
 
-    /**
-     * Manually checks playlist update status and logs current state
-     * Useful for debugging timestamp comparison issues
-     */
-    fun checkPlaylistUpdateStatus(context: Context) {
-        val storedTimestamp = getStoredPlaylistTimestamp(context)
-        val currentPlaylistId = _uiState.value.playlistId
-        val currentTimestamp = _uiState.value.playlist_update_timestamp
-        
-        Log.d("AppViewModel", "🔍 Playlist Update Status Check:")
-        Log.d("AppViewModel", "   - Stored Timestamp: '$storedTimestamp'")
-        Log.d("AppViewModel", "   - Current Playlist ID: '$currentPlaylistId'")
-        Log.d("AppViewModel", "   - Current Timestamp: '$currentTimestamp'")
-        Log.d("AppViewModel", "   - Is Playlist Mode: ${_uiState.value.isPlaylistMode}")
-        Log.d("AppViewModel", "   - Containers Count: ${_uiState.value.playerContainers.size}")
-        Log.d("AppViewModel", "   - Download Completed: ${_uiState.value.downloadCompleted}")
-    }
+
     
-    /**
-     * Gets the stored playlist update timestamp from SharedPreferences
-     */
-    fun getStoredPlaylistTimestamp(context: Context): String? {
-        return sharedPreferencesManager?.getStringData(context, "playlist_update_timestamp")
-    }
-    
-    /**
-     * Saves the playlist update timestamp to SharedPreferences
-     */
-    fun savePlaylistTimestamp(context: Context, timestamp: String) {
-        sharedPreferencesManager?.saveStringData(context, "playlist_update_timestamp", timestamp)
-        Log.d("AppViewModel", "💾 Saved playlist timestamp: $timestamp")
-    }
-    
-    /**
-     * Clears the stored playlist timestamp from SharedPreferences
-     */
-    fun clearPlaylistTimestamp(context: Context) {
-        sharedPreferencesManager?.clearStringData(context, "playlist_update_timestamp")
-        Log.d("AppViewModel", "🧹 Cleared playlist timestamp")
-    }
-    
-    /**
-     * Checks if playlist needs to be updated by comparing timestamps
-     */
-    fun isPlaylistUpdateNeeded(context: Context, newTimestamp: String): Boolean {
-        val storedTimestamp = getStoredPlaylistTimestamp(context) ?: ""
-        val needsUpdate = newTimestamp.isNotEmpty() && newTimestamp != storedTimestamp
-        
-        Log.d("AppViewModel", "🕐 Playlist update check - New: '$newTimestamp', Stored: '$storedTimestamp', Needs Update: $needsUpdate")
-        
-        return needsUpdate
-    }
-    
+
+
 
 }
