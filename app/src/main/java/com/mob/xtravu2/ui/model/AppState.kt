@@ -73,4 +73,5 @@ object Constants {
     const val EMAIL = "email"
     const val PASSWORD ="password"
     const val bucketDeviceScreenshots="devicescreenshots"
+    var UNIFIED_CHANNEL_ID = ""
 }

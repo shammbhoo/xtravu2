@@ -29,6 +29,7 @@ import com.mob.xtravu2.ui.model.Constants
 import com.mob.xtravu2.ui.model.Constants.ACCESS_TOKEN
 import com.mob.xtravu2.ui.model.Constants.EMAIL
 import com.mob.xtravu2.ui.model.Constants.PASSWORD
+import com.mob.xtravu2.ui.model.Constants.UNIFIED_CHANNEL_ID
 import com.mob.xtravu2.ui.model.DownloadingStatus
 import com.mob.xtravu2.ui.model.Screen
 import com.mob.xtravu2.utils.DeviceInfoUtils
@@ -440,6 +441,8 @@ class AppViewModel @Inject constructor(
             context.contentResolver,
             Settings.Secure.ANDROID_ID)
         sharedPreferencesManager!!.saveDeviceId(context,deviceId)
+        UNIFIED_CHANNEL_ID = "xtravu_db_realtime_channel_$deviceId"
+
         return deviceId
 
     }

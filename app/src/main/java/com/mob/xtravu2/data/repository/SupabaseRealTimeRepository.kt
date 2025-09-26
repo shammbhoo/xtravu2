@@ -9,6 +9,7 @@ import com.mob.xtravu2.data.model.Otp
 import com.mob.xtravu2.data.model.ScheduleJsonConfig
 import com.mob.xtravu2.data.model.UpdateInfo
 import com.mob.xtravu2.data.model.ScreenCaptureInfo
+import com.mob.xtravu2.ui.model.Constants.UNIFIED_CHANNEL_ID
 import com.mob.xtravu2.utils.RealtimeMetricsLogger
 import kotlinx.serialization.json.Json
 import io.github.jan.supabase.realtime.PostgresAction
@@ -177,7 +178,7 @@ class SupabaseRealTimeRepository @Inject constructor(
     }
 
     // Single channel for all table subscriptions to prevent connection conflicts
-    private val UNIFIED_CHANNEL_ID = "xtravu_db_realtime_channel"
+
     val tableSubscriptions = mutableMapOf<String, MutableMap<String, suspend (Any?) -> Unit>>()
     var unifiedChannel: RealtimeChannel? = null
     private var unifiedChannelJob: Job? = null
@@ -884,7 +885,6 @@ class SupabaseRealTimeRepository @Inject constructor(
     ): Flow<Map<String, Any?>> = channelFlow {
         try {
             Log.d("SupabaseRepo", "🔄 Starting unified subscription for device: $deviceId")
-            
             // Use repository's connection management
             ensureConnected()
             
