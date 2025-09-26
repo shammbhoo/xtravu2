@@ -35,6 +35,9 @@ fun SettingsScreenContent(
     showProgressBar: Boolean,
     onAutolaunchToggle: () -> Unit = {},
     onShowProgressBarToggle: () -> Unit = {},
+    onTestRealtimeClick: () -> Unit = {},
+    onTestRawRealtimeClick: () -> Unit = {},
+    onForceStartUnifiedChannelClick: () -> Unit = {},
     deviceId: String = "",
     deviceOtp: String = "",
     isGeneratingOtp: Boolean = false,
@@ -333,6 +336,81 @@ fun SettingsScreenContent(
                                     color = Color.White
                                 )
                             }
+                        }
+                    }
+                    
+                    // Test Realtime Connection button
+                    Button(
+                        onClick = onTestRealtimeClick,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF10B981)
+                        ),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                "Test Realtime Connection",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White
+                            )
+                        }
+                    }
+                    
+                    // Test Raw Realtime Connection button
+                    Button(
+                        onClick = onTestRawRealtimeClick,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFEF4444)
+                        ),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                "Test Raw Realtime (Debug)",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White
+                            )
+                        }
+                    }
+                    
+                    // Force Start Unified Channel button
+                    Button(
+                        onClick = onForceStartUnifiedChannelClick,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF8B5CF6)
+                        ),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                "Force Start Unified Channel",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White
+                            )
                         }
                     }
                 }
@@ -650,13 +728,13 @@ fun SettingsScreen(viewModel: AppViewModel) {
     // Subscribe to device changes only once when the screen is displayed
     LaunchedEffect(deviceId) {
         if (deviceId.isNotEmpty() && !state.isAuthenticated) {
-            viewModel.subscribeToDeviceChanges(context, deviceId)
+            viewModel.subscribeToAllDeviceTables(context, deviceId)
         }
     }
     // Automatically cleanup when Composable leaves composition
   DisposableEffect(Unit) {
         onDispose {
-            viewModel.unsubscribeChannelId(viewModel.otpChannelId)
+            viewModel.unsubscribeChannelId()
         }
     }
     // Handle QR format toggle
@@ -666,6 +744,23 @@ fun SettingsScreen(viewModel: AppViewModel) {
         if (deviceId.isNotEmpty()) {
             viewModel.generateDeviceOtp(context,deviceId, useSimpleQRFormat)
         }
+    }
+    
+    // Handle test realtime connection
+    val handleTestRealtimeClick = {
+        if (deviceId.isNotEmpty()) {
+            viewModel.testRealtimeConnection(context, deviceId)
+        }
+    }
+    
+    // Handle test raw realtime connection
+    val handleTestRawRealtimeClick = {
+        viewModel.testRawRealtimeConnection()
+    }
+    
+    // Handle force start unified channel
+    val handleForceStartUnifiedChannelClick = {
+        viewModel.forceStartUnifiedChannel(context, deviceId)
     }
 
     SettingsScreenContent(
@@ -690,6 +785,9 @@ fun SettingsScreen(viewModel: AppViewModel) {
             showProgressBar = !showProgressBar
             viewModel.saveShowProgressBarSetting(context, showProgressBar)
         },
+        onTestRealtimeClick = handleTestRealtimeClick,
+        onTestRawRealtimeClick = handleTestRawRealtimeClick,
+        onForceStartUnifiedChannelClick = handleForceStartUnifiedChannelClick,
         deviceId = deviceId,
         deviceOtp = state.deviceOtp,
         isGeneratingOtp = state.isGeneratingOtp,

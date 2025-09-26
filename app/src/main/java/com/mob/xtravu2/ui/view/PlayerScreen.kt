@@ -447,6 +447,19 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
             Log.d("PlaylistModeScreen", "Settings button not rendered - showSettingsButton: $showSettingsButton")
         }
         
+        // Real-time connection status indicator at the top
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 16.dp)
+                .zIndex(999f) // Ensure it appears above other content but below settings button
+        ) {
+            CompactRealtimeConnectionStatus(
+                isConnected = state.isRealtimeConnected,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        
         // Show download progress overlay only if downloading and progress bar setting is disabled
         if (state.isDownloading && !showProgressbarSetting) {
             Log.d("PlaylistModeScreen", "Showing download overlay")

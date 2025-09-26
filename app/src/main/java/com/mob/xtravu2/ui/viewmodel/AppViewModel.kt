@@ -3,7 +3,6 @@ package com.mob.xtravu2.ui.viewmodel
 import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.media.MediaMetadataRetriever
 import android.provider.Settings
 import android.util.Log
@@ -24,7 +23,6 @@ import com.mob.xtravu2.data.model.ScreenCaptureInfo
 import com.mob.xtravu2.data.model.ServerPlaylistConfig
 import com.mob.xtravu2.data.model.UpdateInfo
 import com.mob.xtravu2.data.repository.SupabaseRealTimeRepository
-import com.mob.xtravu2.data.repository.SupabaseRepository
 import com.mob.xtravu2.domain.usecase.AuthUseCase
 import com.mob.xtravu2.ui.model.AppState
 import com.mob.xtravu2.ui.model.Constants
@@ -33,7 +31,6 @@ import com.mob.xtravu2.ui.model.Constants.EMAIL
 import com.mob.xtravu2.ui.model.Constants.PASSWORD
 import com.mob.xtravu2.ui.model.DownloadingStatus
 import com.mob.xtravu2.ui.model.Screen
-import com.mob.xtravu2.ui.model.ScreenCapture
 import com.mob.xtravu2.utils.DeviceInfoUtils
 import com.mob.xtravu2.utils.NetworkMonitor
 import com.mob.xtravu2.utils.FileDownloadManager
@@ -93,15 +90,22 @@ class AppViewModel @Inject constructor(
 
 
 
-    var otpChannelId: String = ""
-    var apkVersionChannelId: String = ""
-    var jsonScheduleChannelId: String = ""
-    var playlistUpdateChannelId: String = ""
-    var screenShotChannelId: String = ""
+    // Unified channel ID for all subscriptions
+    var unifiedChannelId: String = "xtravu_unified_device_channel"
 
 
     val isOnline = supabaseRealTimeRepository.isOnline
 
+    // Monitor real-time connection status
+    init {
+        // Start monitoring real-time connection status
+        viewModelScope.launch {
+            supabaseRealTimeRepository.isOnline.collect { isConnected ->
+                _uiState.update { it.copy(isRealtimeConnected = isConnected) }
+                Log.d("AppViewModel", "Real-time connection status updated: $isConnected")
+            }
+        }
+    }
     
     /**
      * Initialize NetworkMonitor for internet connectivity tracking
@@ -120,6 +124,19 @@ class AppViewModel @Inject constructor(
         }
         networkMonitor?.startMonitoring()
         Log.d("AppViewModel", "NetworkMonitor initialized and started. Initial connectivity: ${isInternetConnected()}")
+        
+        // Initialize metrics logger for real-time debugging
+        supabaseRealTimeRepository.initializeMetricsLogger(context)
+        Log.d("AppViewModel", "Real-time metrics logger initialized")
+        
+        // Start unified channel for realtime updates
+        val deviceId = getDeviceId(context)
+        if (deviceId.isNotEmpty()) {
+            Log.d("AppViewModel", "🔄 Starting unified channel for device: $deviceId")
+            subscribeToAllDeviceTables(context, deviceId)
+        } else {
+            Log.w("AppViewModel", "⚠️ Device ID is empty, skipping unified channel startup")
+        }
         
         // Update initial connectivity state
         _uiState.update { it.copy(isConnected = isInternetConnected()) }
@@ -141,6 +158,210 @@ class AppViewModel @Inject constructor(
         networkMonitor?.stopMonitoring()
         networkMonitor = null
         Log.d("AppViewModel", "NetworkMonitor stopped")
+    }
+    
+    /**
+     * Manually trigger real-time metrics logging (for debugging)
+     */
+    fun logRealtimeMetricsNow(reason: String = "Manual trigger from AppViewModel") {
+        supabaseRealTimeRepository.logMetricsNow(reason)
+        Log.d("AppViewModel", "Real-time metrics logged manually: $reason")
+    }
+    
+    /**
+     * Get real-time metrics summary
+     */
+    fun getRealtimeMetricsSummary(): String {
+        return supabaseRealTimeRepository.getMetricsSummary()
+    }
+    
+    /**
+     * Get list of available metrics files
+     */
+    fun getAvailableMetricsFiles(): List<String> {
+        return supabaseRealTimeRepository.getAvailableMetricsFiles()
+    }
+    
+    /**
+     * Clear all real-time metrics files (for testing/debugging)
+     */
+    fun clearAllRealtimeMetrics() {
+        supabaseRealTimeRepository.clearAllMetrics()
+        Log.d("AppViewModel", "All real-time metrics files cleared")
+    }
+    
+    /**
+     * Test realtime connection manually
+     */
+    fun testRealtimeConnection(context: Context, deviceId: String) {
+        viewModelScope.launch {
+            try {
+                Log.d("AppViewModel", "🧪 Manual realtime connection test for device: $deviceId")
+                supabaseRealTimeRepository.testRealtimeConnection(deviceId)
+                
+                // Also log current subscription status
+                val status = supabaseRealTimeRepository.getSubscriptionStatus()
+                Log.d("AppViewModel", "📊 Current subscription status: $status")
+                
+            } catch (e: Exception) {
+                Log.e("AppViewModel", "❌ Error testing realtime connection: ${e.message}")
+            }
+        }
+    }
+    
+    /**
+     * Test raw realtime connection (for debugging)
+     */
+    fun testRawRealtimeConnection() {
+        viewModelScope.launch {
+            try {
+                Log.d("AppViewModel", "🔥 Starting raw realtime connection test")
+                supabaseRealTimeRepository.testRawRealtimeConnection()
+            } catch (e: Exception) {
+                Log.e("AppViewModel", "❌ Error testing raw realtime connection: ${e.message}")
+            }
+        }
+    }
+    
+    /**
+     * Force start unified channel (for debugging)
+     */
+    fun forceStartUnifiedChannel(context: Context, deviceId: String) {
+        viewModelScope.launch {
+            try {
+                Log.d("AppViewModel", "🔥 Force starting unified channel for device: $deviceId")
+                
+                // Call the repository method directly
+                supabaseRealTimeRepository.subscribeToAllDeviceTables(
+                    deviceId = deviceId,
+                    onOtpUpdate = { data ->
+                        Log.d("AppViewModel", "📡 Received OTP update: $data")
+                    },
+                    onDeviceUpdate = { data ->
+                        Log.d("AppViewModel", "📡 Received Device update: $data")
+                    },
+                    onScheduleJsonUpdate = { data ->
+                        Log.d("AppViewModel", "📡 Received ScheduleJson update: $data")
+                    },
+                    onScreenCaptureUpdate = { data ->
+                        Log.d("AppViewModel", "📡 Received ScreenCapture update: $data")
+                    },
+                    onApkVersionUpdate = { data ->
+                        Log.d("AppViewModel", "📡 Received ApkVersion update: $data")
+                    }
+                ).collect { updateInfo ->
+                    Log.d("AppViewModel", "📡 Unified subscription received update: $updateInfo")
+                }
+                
+            } catch (e: Exception) {
+                Log.e("AppViewModel", "❌ Error force starting unified channel: ${e.message}")
+            }
+        }
+    }
+    
+    /**
+     * Force restart all subscriptions (for debugging)
+     */
+    fun forceRestartSubscriptions(context: Context, deviceId: String) {
+        viewModelScope.launch {
+            try {
+                Log.d("AppViewModel", "🔄 Force restarting all subscriptions for device: $deviceId")
+                
+                // Unsubscribe from all existing subscriptions
+                supabaseRealTimeRepository.unsubscribeAllSubscriptions()
+                delay(1000) // Wait for cleanup
+                
+                // Restart subscriptions
+                subscribeToAllDeviceTables(context, deviceId)
+                
+                Log.d("AppViewModel", "✅ Force restart completed")
+                
+            } catch (e: Exception) {
+                Log.e("AppViewModel", "❌ Error force restarting subscriptions: ${e.message}")
+            }
+        }
+    }
+    
+    /**
+     * Test real-time metrics logging system (for debugging)
+     */
+    fun testRealtimeMetrics(context: Context) {
+        viewModelScope.launch {
+            try {
+                Log.d("AppViewModel", "🧪 Testing real-time metrics logging system...")
+                
+                // Initialize metrics logger if not already done
+                supabaseRealTimeRepository.initializeMetricsLogger(context)
+                
+                // Test basic metrics logging
+                logRealtimeMetricsNow("Test: Manual metrics logging from AppViewModel")
+                
+                // Test multiple logs
+                for (i in 1..3) {
+                    logRealtimeMetricsNow("Test: Multiple metrics logging - iteration $i")
+                    kotlinx.coroutines.delay(100) // Small delay between logs
+                }
+                
+                // Get test report
+                val summary = getRealtimeMetricsSummary()
+                val files = getAvailableMetricsFiles()
+                
+                Log.d("AppViewModel", "✅ Metrics test completed successfully")
+                Log.d("AppViewModel", "Summary: $summary")
+                Log.d("AppViewModel", "Available files: ${files.size}")
+                files.forEach { file ->
+                    Log.d("AppViewModel", "  - $file")
+                }
+                
+            } catch (e: Exception) {
+                Log.e("AppViewModel", "❌ Real-time metrics test failed: ${e.message}", e)
+            }
+        }
+    }
+    
+    /**
+     * Check and display all available metrics files (for debugging)
+     */
+    fun checkMetricsFiles(context: Context) {
+        viewModelScope.launch {
+            try {
+                Log.d("AppViewModel", "📁 Checking metrics files...")
+                
+                // Initialize metrics logger if not already done
+                supabaseRealTimeRepository.initializeMetricsLogger(context)
+                
+                // Get metrics logger instance
+                val logger = supabaseRealTimeRepository.getMetricsLogger()
+                if (logger != null) {
+                    val metricsPath = logger.getMetricsDirectoryPath()
+                    Log.d("AppViewModel", "📂 Metrics directory: $metricsPath")
+                    
+                    // Get available files
+                    val files = getAvailableMetricsFiles()
+                    Log.d("AppViewModel", "📄 Found ${files.size} metrics files:")
+                    
+                    if (files.isNotEmpty()) {
+                        files.forEachIndexed { index, file ->
+                            Log.d("AppViewModel", "  ${index + 1}. $file")
+                        }
+                        
+                        // Get summary
+                        val summary = getRealtimeMetricsSummary()
+                        Log.d("AppViewModel", "📊 Metrics Summary:")
+                        Log.d("AppViewModel", summary)
+                        
+                    } else {
+                        Log.w("AppViewModel", "⚠️ No metrics files found. Make sure the app is running and real-time connections are active.")
+                    }
+                    
+                } else {
+                    Log.e("AppViewModel", "❌ Metrics logger not initialized")
+                }
+                
+            } catch (e: Exception) {
+                Log.e("AppViewModel", "❌ Failed to check metrics files: ${e.message}", e)
+            }
+        }
     }
     
 
@@ -449,54 +670,47 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                 return@launch
             }
 
-            if (bitmap != null) {
-                // save or upload bitmap
-                // example: saveBitmapToPictures(activity, bitmap)
+            // save or upload bitmap
+            // example: saveBitmapToPictures(activity, bitmap)
 
+            // ✅ Ensure software-compatible bitmap before compress
+            val safeBitmap = bitmap.ensureSoftwareBitmap()
 
-                // ✅ Ensure software-compatible bitmap before compress
-                val safeBitmap = bitmap.ensureSoftwareBitmap()
-
-                // Additional validation
-                if (safeBitmap == null || safeBitmap.isRecycled) {
-                    Log.e("AppViewModel", "Screenshot processing failed - invalid safe bitmap")
-                    return@launch
-                }
-
-                // Convert to byte array
-                val outputStream = ByteArrayOutputStream()
-                safeBitmap.compress(Bitmap.CompressFormat.PNG, 100, outputStream)
-                val byteArray = outputStream.toByteArray()
-
-                // Validate byte array
-                if (byteArray.isEmpty()) {
-                    Log.e("AppViewModel", "Screenshot compression failed - empty byte array")
-                    return@launch
-                }
-
-                Log.d("AppViewModel", "Screenshot processed successfully - size: ${byteArray.size} bytes")
-
-                // Build upload path
-                val fileName = "screenshot_${System.currentTimeMillis()}.png"
-                val path = "$organizationId/$deviceId/$fileName"
-                Log.d("AppViewModel", "Uploading screenshot to path: $path")
-
-                val result = authUseCase.uploadFile(bucket, path, byteArray)
-                result.fold(
-                    onSuccess = { result ->
-                        Log.d("AppViewModel", "🎉 Screenshot uploaded successfully!")
-                        Log.d("AppViewModel", "🎉 Upload result: $result")
-                    },
-                    onFailure = { exception ->
-                        exception.printStackTrace()
-                        Log.e("AppViewModel", "Failed to upload screenshot: ${exception.message}", exception)
-                    }
-                )
-
+            // Additional validation
+            if (safeBitmap.isRecycled) {
+                Log.e("AppViewModel", "Screenshot processing failed - invalid safe bitmap")
+                return@launch
             }
-            else{
-                println("capturing screen shots issue..")
+
+            // Convert to byte array
+            val outputStream = ByteArrayOutputStream()
+            safeBitmap.compress(Bitmap.CompressFormat.PNG, 100, outputStream)
+            val byteArray = outputStream.toByteArray()
+
+            // Validate byte array
+            if (byteArray.isEmpty()) {
+                Log.e("AppViewModel", "Screenshot compression failed - empty byte array")
+                return@launch
             }
+
+            Log.d("AppViewModel", "Screenshot processed successfully - size: ${byteArray.size} bytes")
+
+            // Build upload path
+            val fileName = "screenshot_${System.currentTimeMillis()}.png"
+            val path = "$organizationId/$deviceId/$fileName"
+            Log.d("AppViewModel", "Uploading screenshot to path: $path")
+
+            val result = authUseCase.uploadFile(bucket, path, byteArray)
+            result.fold(
+                onSuccess = { result ->
+                    Log.d("AppViewModel", "🎉 Screenshot uploaded successfully!")
+                    Log.d("AppViewModel", "🎉 Upload result: $result")
+                },
+                onFailure = { exception ->
+                    exception.printStackTrace()
+                    Log.e("AppViewModel", "Failed to upload screenshot: ${exception.message}", exception)
+                }
+            )
 
         }
         catch (e: Exception){
@@ -546,10 +760,7 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                                 // Additional validation
                                 if (cleanedEmail.isNotEmpty() && cleanedPassword.isNotEmpty() &&
                                     android.util.Patterns.EMAIL_ADDRESS.matcher(cleanedEmail).matches()) {
-                                    _uiState.update { it.copy(
-                                        isOtpSubscriptionActive = false,
-                                        isPlaylistSubscriptionActive = false,
-                                        isScheduleSubscriptionActive = false) }
+                                    _uiState.update { it.copy(isAllTableSubscriptionActive = false) }
                                     println("🚀 Starting authentication with cleaned credentials...")
 
 
@@ -557,22 +768,15 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                                     goToPlayerScreen()
                                 } else {
                                     println("❌ Invalid credentials after cleaning")
-                                    _uiState.update { it.copy(
-                                        error = "Invalid device credentials format",
-                                        isOtpSubscriptionActive = false,
-                                        isPlaylistSubscriptionActive = false,
-                                        isScheduleSubscriptionActive = false
-                                    ) }
+                                    _uiState.update { it.copy(isAllTableSubscriptionActive = false) }
                                 }
                             } else {
                                 println("❌ Error: Device credentials are null or empty")
                                 _uiState.update { it.copy(
                                     error = "Device credentials not available",
                                     isAuthenticated = false,
-                                    isOtpSubscriptionActive = false,
-                                    isPlaylistSubscriptionActive = false,
-                                    isScheduleSubscriptionActive = false
-                                ) }
+                                    isAllTableSubscriptionActive = false)
+                                }
                             }
 
                         } else {
@@ -608,8 +812,6 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                         val otp = jsonObject.optInt("otp", 0)
                         println("Parsed OTP: $otp, Message: $message")
 
-                      //  {"success" : false, "message" : "Device already paired"}
-                        
                         // Generate QR code for the OTP based on format preference
                         val qrCodeBitmap = if (useSimpleFormat) {
                             qrCodeGenerator.generateSimpleOTPQRCode(otp.toString(), 512, 512)
@@ -658,125 +860,66 @@ fun uploadScreenShotFileBitmap( organizationId: String,
         }
     }
 
-    fun subscribeToDeviceChanges(context: Context,deviceId: String){
-        viewModelScope.launch{
+    /**
+     * Unified subscription method that handles all table changes for a device
+     * This replaces individual table subscriptions with a single comprehensive subscription
+     */
+    fun subscribeToAllDeviceTables(context: Context, deviceId: String) {
+        viewModelScope.launch {
             try {
-                println("Starting subscription to device changes for: $deviceId")
-
+                Log.d("AppViewModel", "🔄 Starting unified subscription for device: $deviceId")
+                
                 if (!isInternetConnected()) {
-                    Log.w("AppViewModel", "No internet connection available, skipping login attempt")
+                    Log.w("AppViewModel", "No internet connection available, skipping subscription")
                     _uiState.update { it.copy(error = "No internet connection. Please check your network and try again.") }
                     return@launch
                 }
-                // Set subscription as active
+
+                // Set all subscriptions as active
                 _uiState.update {
-                    it.copy(isOtpSubscriptionActive = true)
+                    it.copy(
+                        isAllTableSubscriptionActive = true
+                    )
                 }
-                otpChannelId="otp_device_$deviceId"
-                supabaseRealTimeRepository.subscribeToTable<Otp>(
-                    channelId = otpChannelId,
-                    table = "otp",
-                    filter = "device_id=eq.$deviceId"
-                ).collect { updatedDevice ->
-                    println("otp_device_Received device update: $updatedDevice")
 
-                    // Generate QR code for the updated OTP with better text recognition
-                    val qrCodeBitmap = qrCodeGenerator.generateSimpleOTPQRCode(updatedDevice.otp.toString(), 512, 512)
-                    println("QR Code updated from subscription: ${if (qrCodeBitmap != null) "Success" else "Failed"}")
-
-                    // Filter for our specific device in the app layer
-                    _uiState.update { it.copy(
-                        deviceOtp = updatedDevice.otp.toString(),
-                        qrCodeBitmap = qrCodeBitmap,
-                        // You can add more device-related state updates here
-                    ) }
-
-                    // Check if device is paired and navigate accordingly
-                    if (updatedDevice.is_pair) {
-                        // Device is paired, you can navigate or show success state
-                        println("🎉 Device paired successfully!")
-                        println("📧 Device email: '${updatedDevice.device_email}'")
-                        println("🔑 Device password: '${updatedDevice.device_password}'")
-                        println("📏 Email length: ${updatedDevice.device_email?.length}")
-                        println("📏 Password length: ${updatedDevice.device_password?.length}")
-                        println("❓ Email is blank: ${updatedDevice.device_email.isNullOrBlank()}")
-                        println("❓ Password is blank: ${updatedDevice.device_password.isNullOrBlank()}")
-
-                        // Validate credentials before attempting sign in
-                        if (!updatedDevice.device_email.isNullOrBlank() && !updatedDevice.device_password.isNullOrBlank()) {
-                            // Enhanced credential cleaning
-                            val cleanedEmail = updatedDevice.device_email
-                                .replace(Regex("^\"|\"$"), "") // Remove surrounding quotes
-                                .replace(Regex("^\\s+|\\s+$"), "") // Trim whitespace
-                                .trim()
-
-                            val cleanedPassword = updatedDevice.device_password
-                                .replace(Regex("^\"|\"$"), "") // Remove surrounding quotes
-                                .replace(Regex("^\\s+|\\s+$"), "") // Trim whitespace
-                                .trim()
-
-                            println("🧹 Cleaned email: '$cleanedEmail' (length: ${cleanedEmail.length})")
-                            println("🧹 Cleaned password: '$cleanedPassword' (length: ${cleanedPassword.length})")
-
-                            // Additional validation
-                            if (cleanedEmail.isNotEmpty() && cleanedPassword.isNotEmpty() &&
-                                android.util.Patterns.EMAIL_ADDRESS.matcher(cleanedEmail).matches()) {
-
-                                _uiState.update { it.copy(
-                                    isOtpSubscriptionActive = false,
-                                    isPlaylistSubscriptionActive = false,
-                                    isScheduleSubscriptionActive = false) }
-                                println("🚀 Starting authentication with cleaned credentials...")
-
-                                // Add a small delay to ensure UI state is updated before authentication
-                                kotlinx.coroutines.delay(100)
-
-                                signIn(context, cleanedEmail, cleanedPassword)
-                                goToPlayerScreen()
-                            } else {
-                                println("❌ Invalid credentials after cleaning")
-                                _uiState.update { it.copy(
-                                    error = "Invalid device credentials format",
-                                    isOtpSubscriptionActive = false,
-                                    isPlaylistSubscriptionActive = false,
-                                    isScheduleSubscriptionActive = false
-                                ) }
-                            }
-                        } else {
-                            println("❌ Error: Device credentials are null or empty")
-                            _uiState.update { it.copy(
-                                error = "Device credentials not available",
-                                isAuthenticated = false,
-                                isOtpSubscriptionActive = false,
-                                isPlaylistSubscriptionActive = false,
-                                isScheduleSubscriptionActive = false
-                            ) }
-                        }
-                    } else {
-                        _uiState.update { it.copy(
-                            isAuthenticated = false,
-                            isOtpSubscriptionActive = false,
-                            isPlaylistSubscriptionActive = false,
-                            isScheduleSubscriptionActive = false) }
-                        // Device is unpaired, stop telemetry
-                        println("Device unpaired, stopping telemetry")
-                        stopTelemetryDataInsertion()
+                // Use the unified subscription method from repository
+                supabaseRealTimeRepository.subscribeToAllDeviceTables(
+                    deviceId = deviceId,
+                    onOtpUpdate = { data ->
+                        handleOtpUpdate(context, data as Otp)
+                    },
+                    onDeviceUpdate = { data ->
+                        handleDeviceUpdate(context, data as Devices)
+                    },
+                    onScheduleJsonUpdate = { data ->
+                        handleScheduleJsonUpdate(context, data as ScheduleJsonConfig)
+                    },
+                    onScreenCaptureUpdate = { data ->
+                        handleScreenCaptureUpdate(data as ScreenCaptureInfo)
+                    },
+                    onApkVersionUpdate = { data ->
+                        handleApkVersionUpdate(data as UpdateInfo)
                     }
+                ).collect { updateInfo ->
+                    Log.d("AppViewModel", "📡 Unified subscription received update: $updateInfo")
                 }
-            } catch (e: Exception) {
 
+            } catch (e: Exception) {
                 // Check if this is a cancellation exception (expected when restarting subscriptions)
                 if (e is kotlinx.coroutines.CancellationException) {
-                    Log.d("AppViewModel", "Subscription cancelled (expected during restart): ${e.message}")
+                    Log.d("AppViewModel", "Unified subscription cancelled (expected during restart): ${e.message}")
                     return@launch // Don't treat cancellation as an error
                 }
 
-                println("Error subscribing to otp changes: ${e.message}")
-                Log.e("AppViewModel", "Error subscribing to otp changes: ${e.message}", e)
+                Log.e("AppViewModel", "Error in unified subscription: ${e.message}", e)
                 e.printStackTrace()
 
-                // Set subscription as inactive on error
-                _uiState.update { it.copy(isOtpSubscriptionActive = false) }
+                // Set all subscriptions as inactive on error
+                _uiState.update {
+                    it.copy(
+                        isAllTableSubscriptionActive = false
+                    )
+                }
 
                 // Log specific error details for debugging
                 when (e) {
@@ -787,164 +930,157 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                 }
 
                 // Attempt to reconnect after a delay
-                delay(5000) // Wait 5 seconds before retrying
-                Log.d("AppViewModel", "Attempting to reconnect to subscription...")
-                subscribeToDeviceChanges(context, deviceId)
-
+                delay(1000) // Wait 5 seconds before retrying
+                Log.d("AppViewModel", "Attempting to reconnect unified subscription...")
+                subscribeToAllDeviceTables(context, deviceId)
             }
         }
     }
 
+    /**
+     * Handle OTP table updates
+     */
+    private suspend fun handleOtpUpdate(context: Context, updatedDevice: Otp) {
+        try {
+            println("otp_device_Received device update: $updatedDevice")
 
+            // Generate QR code for the updated OTP with better text recognition
+            val qrCodeBitmap = qrCodeGenerator.generateSimpleOTPQRCode(updatedDevice.otp.toString(), 512, 512)
+            println("QR Code updated from subscription: ${if (qrCodeBitmap != null) "Success" else "Failed"}")
 
-    private var screenCapturedSubscriptionJob: Job? = null
-    fun subscribeToScreenShotCaptured(context: Context){
-        screenCapturedSubscriptionJob?.cancel()
-        screenCapturedSubscriptionJob=viewModelScope.launch{
-            try {
+            // Filter for our specific device in the app layer
+            _uiState.update { it.copy(
+                deviceOtp = updatedDevice.otp.toString(),
+                qrCodeBitmap = qrCodeBitmap,
+            ) }
 
-                if (!isInternetConnected()) {
-                    Log.w("AppViewModel", "No internet connection available, skipping login attempt")
-                    _uiState.update { it.copy(error = "No internet connection. Please check your network and try again.") }
-                    return@launch
-                }
+            // Check if device is paired and navigate accordingly
+            if (updatedDevice.is_pair) {
+                // Device is paired, you can navigate or show success state
+                println("🎉 Device paired successfully!")
+                println("📧 Device email: '${updatedDevice.device_email}'")
+                println("🔑 Device password: '${updatedDevice.device_password}'")
+                println("📏 Email length: ${updatedDevice.device_email?.length}")
+                println("📏 Password length: ${updatedDevice.device_password?.length}")
+                println("❓ Email is blank: ${updatedDevice.device_email.isNullOrBlank()}")
+                println("❓ Password is blank: ${updatedDevice.device_password.isNullOrBlank()}")
 
-                // Set subscription as active
-                _uiState.update {
-                    it.copy(isScreenCaptureSubscriptionActive = true)
-                }
+                // Validate credentials before attempting sign in
+                if (!updatedDevice.device_email.isNullOrBlank() && !updatedDevice.device_password.isNullOrBlank()) {
+                    // Enhanced credential cleaning
+                    val cleanedEmail = updatedDevice.device_email
+                        .replace(Regex("^\"|\"$"), "") // Remove surrounding quotes
+                        .replace(Regex("^\\s+|\\s+$"), "") // Trim whitespace
+                        .trim()
 
+                    val cleanedPassword = updatedDevice.device_password
+                        .replace(Regex("^\"|\"$"), "") // Remove surrounding quotes
+                        .replace(Regex("^\\s+|\\s+$"), "") // Trim whitespace
+                        .trim()
 
-                val deviceId=getDeviceId(context)
+                    println("🧹 Cleaned email: '$cleanedEmail' (length: ${cleanedEmail.length})")
+                    println("🧹 Cleaned password: '$cleanedPassword' (length: ${cleanedPassword.length})")
 
-                screenShotChannelId="realtime:public:device_screenshot_$deviceId"
-                val table="device_screenshot"
-                supabaseRealTimeRepository.subscribeToTable<ScreenCaptureInfo>(
-                    channelId = screenShotChannelId,
-                    table = table,
-                    filter = "device_id=eq.$deviceId"
-                ).collect {  screenCaptureInfo ->
-                    println("subscribeToApkVersionChanges Received update: $screenCaptureInfo")
-                    // Filter for our specific device in the app layer
-                    if (screenCaptureInfo!==null) {
+                    // Additional validation
+                    if (cleanedEmail.isNotEmpty() && cleanedPassword.isNotEmpty() &&
+                        android.util.Patterns.EMAIL_ADDRESS.matcher(cleanedEmail).matches()) {
 
-                        _uiState.update {
-                            it.copy(
-                                actionReq = screenCaptureInfo.action,
-                                actionReqId = System.currentTimeMillis()
-                            )
-                        }
+                        _uiState.update { it.copy(
+                            isAllTableSubscriptionActive = false) }
+                        println("🚀 Starting authentication with cleaned credentials...")
+
+                        // Add a small delay to ensure UI state is updated before authentication
+                        kotlinx.coroutines.delay(100)
+
+                        signIn(context, cleanedEmail, cleanedPassword)
+                        goToPlayerScreen()
+                    } else {
+                        println("❌ Invalid credentials after cleaning")
+                        _uiState.update { it.copy(
+                            error = "Invalid device credentials format",
+                            isAllTableSubscriptionActive = false
+                        ) }
                     }
-                }
-
-            } catch (e: Exception) {
-
-                // Check if this is a cancellation exception (expected when restarting subscriptions)
-                if (e is kotlinx.coroutines.CancellationException) {
-                    Log.d("AppViewModel", "Subscription cancelled  Apk version (expected during restart): ${e.message}")
-                    return@launch // Don't treat cancellation as an error
-                }
-
-                println("Apk version Error subscribing to otp changes: ${e.message}")
-                Log.e("AppViewModel", "Apk version Error subscribing to otp changes: ${e.message}", e)
-                e.printStackTrace()
-
-                // Set subscription as inactive on error
-                _uiState.update { it.copy(isScreenCaptureSubscriptionActive = false) }
-
-                // Log specific error details for debugging
-                when (e) {
-                    is java.net.SocketTimeoutException -> Log.e("AppViewModel", "Apk version Network timeout error")
-                    is java.net.UnknownHostException -> Log.e("AppViewModel", "Apk version Network connection error")
-                    is io.github.jan.supabase.exceptions.RestException -> Log.e("AppViewModel", "Apk version Supabase REST API error: ${e.message}")
-                    else -> Log.e("AppViewModel", "Apk version Unknown error type: ${e.javaClass.simpleName}")
-                }
-
-                // Attempt to reconnect after a delay
-                delay(5000) // Wait 5 seconds before retrying
-                Log.d("AppViewModel", "Apk version Attempting to reconnect to subscription...")
-                subscribeToApkVersionChanges(context)
-
-            }
-        }
-    }
-
-
-
-
-    private var apkVersionSubscriptionJob: Job? = null
-    fun subscribeToApkVersionChanges(context: Context){
-        apkVersionSubscriptionJob?.cancel()
-        apkVersionSubscriptionJob=viewModelScope.launch{
-            try {
-
-                if (!isInternetConnected()) {
-                    Log.w("AppViewModel", "No internet connection available, skipping login attempt")
-                    _uiState.update { it.copy(error = "No internet connection. Please check your network and try again.") }
-                    return@launch
-                }
-
-                // Set subscription as active
-                _uiState.update {
-                    it.copy(isApkVersionSubscriptionActive = true)
-                }
-
-
-                val deviceId=getDeviceId(context)
-
-
-
-                apkVersionChannelId="realtime:public:apk_version_$deviceId"
-                val table="apk_version"
-
-                println("subscribeToApkVersionChanges : $apkVersionChannelId")
-
-                supabaseRealTimeRepository.subscribeToTable<UpdateInfo>(
-                    channelId = apkVersionChannelId,
-                    table = table,
-                    filter = "id=eq.1"
-                ).collect {   updateInfo ->
-                    println("subscribeToApkVersionChanges Received update: $updateInfo")
-
-
-                    // Filter for our specific device in the app layer
+                } else {
+                    println("❌ Error: Device credentials are null or empty")
                     _uiState.update { it.copy(
-                        updateInfo = updateInfo,
-                        // You can add more device-related state updates here
-                    ) }
+                        error = "Device credentials not available",
+                        isAuthenticated = false,
+                        ) }
                 }
-
-            } catch (e: Exception) {
-
-                // Check if this is a cancellation exception (expected when restarting subscriptions)
-                if (e is kotlinx.coroutines.CancellationException) {
-                    Log.d("AppViewModel", "Subscription cancelled  Apk version (expected during restart): ${e.message}")
-                    return@launch // Don't treat cancellation as an error
-                }
-
-                println("Apk version Error subscribing to otp changes: ${e.message}")
-                Log.e("AppViewModel", "Apk version Error subscribing to otp changes: ${e.message}", e)
-                e.printStackTrace()
-
-                // Set subscription as inactive on error
-                _uiState.update { it.copy(isApkVersionSubscriptionActive = false) }
-
-                // Log specific error details for debugging
-                when (e) {
-                    is java.net.SocketTimeoutException -> Log.e("AppViewModel", "Apk version Network timeout error")
-                    is java.net.UnknownHostException -> Log.e("AppViewModel", "Apk version Network connection error")
-                    is io.github.jan.supabase.exceptions.RestException -> Log.e("AppViewModel", "Apk version Supabase REST API error: ${e.message}")
-                    else -> Log.e("AppViewModel", "Apk version Unknown error type: ${e.javaClass.simpleName}")
-                }
-
-                // Attempt to reconnect after a delay
-                delay(5000) // Wait 5 seconds before retrying
-                Log.d("AppViewModel", "Apk version Attempting to reconnect to subscription...")
-                subscribeToApkVersionChanges(context)
-
+            } else {
+                _uiState.update { it.copy(
+                    isAuthenticated = false,
+                    isAllTableSubscriptionActive = false) }
+                // Device is unpaired, stop telemetry
+                println("Device unpaired, stopping telemetry")
+                stopTelemetryDataInsertion()
             }
+        } catch (e: Exception) {
+            Log.e("AppViewModel", "Error handling OTP update: ${e.message}", e)
         }
     }
+
+    /**
+     * Handle Device table updates
+     */
+    private suspend fun handleDeviceUpdate(context: Context, updatedDevice: Devices) {
+        try {
+            Log.d("AppViewModel", "📡 Unified subscription received device update: $updatedDevice")
+            parseUpdateDeviceIngfo(context, updatedDevice)
+        } catch (e: Exception) {
+            Log.e("AppViewModel", "Error handling device update: ${e.message}", e)
+        }
+    }
+
+    /**
+     * Handle Schedule JSON table updates
+     */
+    private suspend fun handleScheduleJsonUpdate(context: Context, scheduleJsonConfig: ScheduleJsonConfig) {
+        try {
+            Log.d("AppViewModel", "📡 Unified subscription received schedule update: $scheduleJsonConfig")
+            scheduleJsonPlaylistParsing(context, scheduleJsonConfig)
+        } catch (e: Exception) {
+            Log.e("AppViewModel", "Error handling schedule JSON update: ${e.message}", e)
+        }
+    }
+
+    /**
+     * Handle Screen Capture table updates
+     */
+    private suspend fun handleScreenCaptureUpdate(screenCaptureInfo: ScreenCaptureInfo) {
+        try {
+            Log.d("AppViewModel", "📡 Unified subscription received screen capture update: $screenCaptureInfo")
+            _uiState.update {
+                it.copy(
+                    actionReq = screenCaptureInfo.action,
+                    actionReqId = System.currentTimeMillis()
+                )
+            }
+        } catch (e: Exception) {
+            Log.e("AppViewModel", "Error handling screen capture update: ${e.message}", e)
+        }
+    }
+
+    /**
+     * Handle APK Version table updates
+     */
+    private suspend fun handleApkVersionUpdate(updateInfo: UpdateInfo) {
+        try {
+            Log.d("AppViewModel", "📡 Unified subscription received APK version update: $updateInfo")
+            _uiState.update { it.copy(updateInfo = updateInfo) }
+        } catch (e: Exception) {
+            Log.e("AppViewModel", "Error handling APK version update: ${e.message}", e)
+        }
+    }
+
+
+
+
+
+
+
+
 
     fun updatePlaylistDownloadingStatus(context: Context, status: String) {
         // Cancel any existing subscription first
@@ -972,7 +1108,7 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                 }
 
               val result = authUseCase.updatePlaylistDownloadingStatus(status, deviceId!!)
-              result.fold(onSuccess = { onSuccess ->
+              result.fold(onSuccess = { _ ->
                     Log.d("AppViewmodel","updatePlaylistDownloadStatus updated ::$status")
                 }, onFailure = { onFailure ->
                     onFailure.printStackTrace()
@@ -1009,7 +1145,7 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                 }
             }
             val result=authUseCase.updateScheduleDownloadingStatus(status,deviceId!!)
-            result.fold(onSuccess = {onSuccess->
+            result.fold(onSuccess = { _ ->
                 Log.d("AppViewmodel","updateScheduleDownloadingStatus updated ::$status")
             },
                 onFailure = {onFailure->
@@ -1041,7 +1177,7 @@ fun uploadScreenShotFileBitmap( organizationId: String,
         ) }
 
         // Check if device is paired and navigate accordingly
-        if (updatedDevice.pair!=null && updatedDevice.pair!!) {
+        if (updatedDevice.pair == true) {
             Log.d("AppViewModel", "COLLECT: Device is paired, playlist_id: ${updatedDevice.playlist_id}")
 
             // Check if playlist has been updated by comparing timestamps
@@ -1082,21 +1218,6 @@ fun uploadScreenShotFileBitmap( organizationId: String,
             // Check if there's any schedule content available when no playlist content
             checkForScheduleContentWhenNoPlaylist(context, updatedDevice)
         }
-       else if (updatedDevice.pair==null && updatedDevice.pair!!) {
-            Log.d("AppViewModel", "COLLECT: Device is paired, playlist_id: ${updatedDevice.playlist_id}")
-
-            clearDownloadedData(context)
-            // Check if there's any schedule content available when no playlist content
-            checkForScheduleContentWhenNoPlaylist(context, updatedDevice)
-            _uiState.update {
-                it.copy(
-                    playerContainers = emptyList() ,
-                    isPlaylistMode = true,
-                    downloadCompleted = false,
-                    isDownloading = false,
-                )
-            }
-        }
         else {
             // Device is unpaired, clear all data and show no content state
             Log.d("AppViewModel", "COLLECT: Device is not paired, clearing all data")
@@ -1122,81 +1243,6 @@ fun uploadScreenShotFileBitmap( organizationId: String,
             ) }
 
             Log.d("AppViewModel", "COLLECT: Switched to single player mode with no content after device unpaired")
-        }
-    }
-    fun subscribeToCheckDevicesForPlaylistUpdate(context: Context, deviceId: String) {
-        // Prevent duplicate subscriptions
-        if (isSubscribing && lastDeviceId == deviceId) {
-            Log.d("AppViewModel", "Subscription already active for device: $deviceId, skipping")
-            return
-        }
-        
-        // Cancel any existing subscription first
-        viewModelScope.launch {
-            try {
-                isSubscribing = true
-                lastDeviceId = deviceId
-                
-                println("Starting subscription to playlist changes for: $deviceId")
-                Log.d("AppViewModel", "Starting subscription to playlist changes for: $deviceId")
-                if (!isInternetConnected()) {
-                    Log.w("AppViewModel", "No internet connection available, skipping subscription")
-                    _uiState.update { it.copy(error = "No internet connection. Please check your network and try again.") }
-                    isSubscribing = false
-                    return@launch
-                }
-
-                // Set subscription as active
-                _uiState.update { it.copy(isPlaylistSubscriptionActive = true) }
-
-                // Test direct query first to verify device exists
-                Log.d("AppViewModel", "Testing direct device query before starting subscription...")
-                testDeviceQuery(context, deviceId)
-                
-                // Use the subscription method that listens to device changes
-                Log.d("AppViewModel", "About to collect from subscription flow...")
-               playlistUpdateChannelId="realtime:public:devices_$deviceId"
-                val table="devices"
-                supabaseRealTimeRepository.subscribeToTable<Devices>(
-                    channelId = playlistUpdateChannelId,
-                    table = table,
-                    filter = "device_id=eq.$deviceId"
-                ).collect { updatedDevice ->
-                    Log.d("AppViewModel", "subscribeToCheckDevicesForPlaylistUpdate::$updatedDevice")
-                    parseUpdateDeviceIngfo(context,updatedDevice)
-                }
-
-
-                Log.d("AppViewModel", "COLLECT: Flow collection completed (this shouldn't happen unless flow ends)")
-
-            } catch (e: Exception) {
-                // Check if this is a cancellation exception (expected when restarting subscriptions)
-                if (e is kotlinx.coroutines.CancellationException) {
-                    Log.d("AppViewModel", "Subscription cancelled (expected during restart): ${e.message}")
-                    return@launch // Don't treat cancellation as an error
-                }
-                
-                println("Error subscribing to playlist changes: ${e.message}")
-                Log.e("AppViewModel", "Error subscribing to playlist changes: ${e.message}", e)
-                e.printStackTrace()
-
-                // Set subscription as inactive on error
-                _uiState.update { it.copy(isPlaylistSubscriptionActive = false) }
-                isSubscribing = false
-
-                // Log specific error details for debugging
-                when (e) {
-                    is java.net.SocketTimeoutException -> Log.e("AppViewModel", "Network timeout error")
-                    is java.net.UnknownHostException -> Log.e("AppViewModel", "Network connection error")
-                    is io.github.jan.supabase.exceptions.RestException -> Log.e("AppViewModel", "Supabase REST API error: ${e.message}")
-                    else -> Log.e("AppViewModel", "Unknown error type: ${e.javaClass.simpleName}")
-                }
-
-                // Attempt to reconnect after a delay
-                delay(5000) // Wait 5 seconds before retrying
-                Log.d("AppViewModel", "Attempting to reconnect to subscription...")
-                subscribeToCheckDevicesForPlaylistUpdate(context, deviceId)
-            }
         }
     }
 
@@ -1266,35 +1312,18 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                     // Save the new timestamp
                     sharedPreferencesManager?.saveStringData(context, "schedule_json_timestamp", newTimestamp)
 
-                    if (scheduleJsonConfig.schedule_json!=null){
-                        scheduleJsonConfig.device_id?.let { device_id ->
-                            if (device_id.isNotEmpty()) {
-                                Log.d("AppViewModel", "COLLECT: Getting playlist data from ScheduleJson Table: $device_id")
-                                scheduleJsonConfig.schedule_json.let { scheduleJsons ->
-                                    getPlaylistDataFromScheduleJsonData(context, scheduleJsonConfig)
-                                }
-                            }
-                            else {
-                                clearDownloadedScheduleData(context)
-                                Log.w("AppViewModel", "COLLECT: No Schedule is applied for this device")
-                            }
-                        } ?: run {
-                            clearDownloadedScheduleData(context)
-                            /*_uiState.update { it.copy(
-                                isPlaylistMode = false,
-                                playerContainers = emptyList(),
-                                playlistScheduleJsonConfig = null,
-                                downloadCompleted = false,
-                                isDownloading = false,
-                                downloadProgress = null,
-                                error = "Device ID is not available for schedule content."
-                            ) }*/
-                            Log.w("AppViewModel", "COLLECT: No Schedule is applied for this device is null")
+                    scheduleJsonConfig.device_id?.let { device_id ->
+                        if (device_id.isNotEmpty()) {
+                            Log.d("AppViewModel", "COLLECT: Getting playlist data from ScheduleJson Table: $device_id")
+                            getPlaylistDataFromScheduleJsonData(context, scheduleJsonConfig)
                         }
-                    }
-                    else{
+                        else {
+                            clearDownloadedScheduleData(context)
+                            Log.w("AppViewModel", "COLLECT: No Schedule is applied for this device")
+                        }
+                    } ?: run {
                         clearDownloadedScheduleData(context)
-                        Log.w("AppViewModel", "COLLECT: No Schedule JSON Data is applied for this device")
+                        Log.w("AppViewModel", "COLLECT: No Schedule is applied for this device is null")
                     }
                     // Get new playlist data
 
@@ -1317,76 +1346,23 @@ fun uploadScreenShotFileBitmap( organizationId: String,
 
     }
 
-    private var scheduleSubscriptionJob: Job? = null
 
 
-    fun subscribeToCheckScheduleJsonUpdate(context: Context, deviceId: String) {
-        // Cancel any existing subscription first
-        scheduleSubscriptionJob?.cancel()
-        scheduleSubscriptionJob = viewModelScope.launch {
-            try {
-                println("Starting Schedule subscription to playlist changes for: $deviceId")
-                Log.d("AppViewModel", "Starting Schedule subscription to playlist changes for: $deviceId")
-                if (!isInternetConnected()) {
-                    Log.w("AppViewModel", "No internet connection available, skipping schedule subscription")
-                    _uiState.update { it.copy(error = "No internet connection. Please check your network and try again.") }
-                    return@launch
-                }
-
-                // Set subscription as active
-                _uiState.update { it.copy(isScheduleSubscriptionActive = true) }
-
-                // Use the subscription method that listens to device changes
-                Log.d("AppViewModel", "About to collect from Schedule subscription flow...")
-
-                jsonScheduleChannelId="realtime:public:schedule_json_$deviceId"
-                val table="schedule_json"
-                supabaseRealTimeRepository.subscribeToTable<ScheduleJsonConfig>(
-                    channelId = jsonScheduleChannelId,
-                    table = table,
-                    filter = "device_id=eq.$deviceId"
-                ).collect { scheduleJsonConfig ->
-                    Log.d("Collector", "Schedule updated: ${scheduleJsonConfig}")
-                    scheduleJsonPlaylistParsing(context,scheduleJsonConfig)
-                }
-
-            } catch (e: Exception) {
-                // Check if this is a cancellation exception (expected when restarting subscriptions)
-                if (e is kotlinx.coroutines.CancellationException) {
-                    Log.d("AppViewModel", "Schedule subscription cancelled (expected during restart): ${e.message}")
-                    return@launch // Don't treat cancellation as an error
-                }
-                
-                println("Error subscribing to playlist changes: ${e.message}")
-                Log.e("AppViewModel", "Error Schedule changes: ${e.message}", e)
-                e.printStackTrace()
-                
-                // Set subscription as inactive on error
-                _uiState.update { it.copy(isScheduleSubscriptionActive = false) }
-                
-                // Log specific error details for debugging
-                when (e) {
-                    is java.net.SocketTimeoutException -> Log.e("AppViewModel", "Network timeout error")
-                    is java.net.UnknownHostException -> Log.e("AppViewModel", "Network connection error")
-                    is io.github.jan.supabase.exceptions.RestException -> Log.e("AppViewModel", "Supabase REST API error: ${e.message}")
-                    else -> Log.e("AppViewModel", "Unknown error type: ${e.javaClass.simpleName}")
-                }
-                
-                // Attempt to reconnect after a delay
-                delay(5000) // Wait 5 seconds before retrying
-                Log.d("AppViewModel", "Attempting to reconnect to schedule subscription...")
-                subscribeToCheckScheduleJsonUpdate(context, deviceId)
-            }
-        }
-    }
-
-    fun unsubscribeChannelId(channelId: String){
+    fun unsubscribeChannelId(){
         viewModelScope.launch{
             try {
-                Log.d("AppViewModel", "Unsubscribing from channel: $channelId")
-                supabaseRealTimeRepository.safeUnsubscribe(channelId)
+                Log.d("AppViewModel", "🔄 Unsubscribing from unified subscription (unified channel approach)")
+                supabaseRealTimeRepository.unsubscribeAllSubscriptions()
+                
+                // Update UI state to reflect unsubscribed status
+                _uiState.update {
+                    it.copy(
+                        isAllTableSubscriptionActive = false)
+                }
+                
+                Log.d("AppViewModel", "✅ Successfully unsubscribed from unified subscription")
             } catch (e: Exception) {
-                Log.e("AppViewModel", "Error unsubscribing from channel $channelId: ${e.message}")
+                Log.e("AppViewModel", "❌ Error unsubscribing from unified subscription: ${e.message}")
             }
         }
         isSubscribing = false
@@ -1608,34 +1584,8 @@ fun uploadScreenShotFileBitmap( organizationId: String,
 
                                 }
                                 else {
-                                    // Try fallback parsing for different server response structures
-                                    Log.w("AppViewModel", "Failed to parse as ServerPlaylistConfig, trying fallback parsing...")
-                                  //  clearDownloadedData(context)
-                                  /*  val fallbackConfig = tryFallbackPlaylistParsing(playlist.playlist_content.toString())
-                                    if (fallbackConfig != null) {
-                                        Log.d("AppViewModel", "✅ Fallback parsing successful with ${fallbackConfig.playlist.size} containers")
-
-                                        // Update UI state with fallback playlist data
-                                        _uiState.update { it.copy(
-                                            playlistConfig = fallbackConfig,
-                                            playerContainers = fallbackConfig.playlist,
-                                            isPlaylistMode = true
-                                        ) }
-
-                                        Log.d("AppViewModel", "Switched to PLAYLIST MODE with fallback config")
-                                        updateScreenMode()
-
-                                        // Start download for fallback config
-                                        if (fallbackConfig.playlist.isNotEmpty()) {
-                                            startPlaylistDownload(context, fallbackConfig)
-                                        }
-                                        else{
-
-                                        }
-                                    } else {
-                                        Log.e("AppViewModel", "Failed to parse server playlist structure or playlist is empty")
-                                        _uiState.update { it.copy(error = "Invalid playlist data received from server") }
-                                    }*/
+                                    Log.e("AppViewModel", "Failed to parse server playlist structure or playlist is empty")
+                                    _uiState.update { it.copy(error = "Invalid playlist data received from server") }
                                 }
 
                             } catch (e: Exception) {
@@ -1850,7 +1800,7 @@ fun uploadScreenShotFileBitmap( organizationId: String,
     fun subcribeAllChannels(context: Context, deviceId: String){
         viewModelScope.launch {
             try {
-                Log.d("AppViewModel", "Starting subscription to all channels for device: $deviceId")
+                Log.d("AppViewModel", "🔄 Starting unified subscription for device: $deviceId")
                 
                 // Check internet connectivity first
                 if (!isInternetConnected()) {
@@ -1867,75 +1817,33 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                 getDeviceDataByDeviceId(context, deviceId)
                 getScheduleJsonPlaylist(context, deviceId)
 
-                // Wait for initial data to load
-                delay(1000)
 
-                // Define subscription tasks with proper channel IDs
-                val subscriptionTasks = listOf(
-                    SubscriptionTask(
-                        name = "Playlist Updates",
-                        channelId = "realtime:public:devices_$deviceId",
-                        unsubscribe = { playlistUpdateChannelId },
-                        subscribe = { subscribeToCheckDevicesForPlaylistUpdate(context, deviceId) }
-                    ),
-                    SubscriptionTask(
-                        name = "Schedule JSON Updates", 
-                        channelId = "realtime:public:schedule_json_$deviceId",
-                        unsubscribe = { jsonScheduleChannelId },
-                        subscribe = { subscribeToCheckScheduleJsonUpdate(context, deviceId) }
-                    ),
-                    SubscriptionTask(
-                        name = "Screen Capture Updates",
-                        channelId = "realtime:public:device_screenshot_$deviceId", 
-                        unsubscribe = { screenShotChannelId },
-                        subscribe = { subscribeToScreenShotCaptured(context) }
-                    ),
-                    SubscriptionTask(
-                        name = "APK Version Updates",
-                        channelId = "realtime:public:apk_version_$deviceId",
-                        unsubscribe = { apkVersionChannelId },
-                        subscribe = { subscribeToApkVersionChanges(context) }
-                    )
-                )
 
-                // Execute subscriptions sequentially with proper error handling
-                for (task in subscriptionTasks) {
-                    try {
-                        Log.d("AppViewModel", "Processing ${task.name} subscription...")
-                        
-                        // Unsubscribe from existing channel if it exists
-                        val existingChannelId = task.unsubscribe()
-                        if (!existingChannelId.isNullOrEmpty()) {
-                            Log.d("AppViewModel", "Unsubscribing from existing ${task.name} channel: $existingChannelId")
-                            supabaseRealTimeRepository.safeUnsubscribe(existingChannelId)
-                            delay(300) // Wait for unsubscribe to complete
-                        }
+                // Unsubscribe from any existing subscriptions first
+                Log.d("AppViewModel", "🔄 Unsubscribing from existing subscriptions...")
+                supabaseRealTimeRepository.unsubscribeAllSubscriptions()
+                delay(1000) // Wait for unsubscribe to complete
 
-                        // Subscribe to new channel
-                        Log.d("AppViewModel", "Subscribing to ${task.name} with channelId: ${task.channelId}")
-                        task.subscribe()
-                        
-                        // Wait between subscriptions to avoid overwhelming the connection
-                        delay(500)
-                        
-                    } catch (e: Exception) {
-                        Log.e("AppViewModel", "Error setting up ${task.name} subscription: ${e.message}", e)
-                        // Continue with next subscription even if one fails
-                    }
-                }
+                // Start unified subscription for all tables
+                Log.d("AppViewModel", "🎯 Starting unified subscription for all device tables...")
+                subscribeToAllDeviceTables(context, deviceId)
 
-                Log.d("AppViewModel", "All channel subscriptions completed for device: $deviceId")
+                Log.d("AppViewModel", "✅ Unified subscription setup completed for device: $deviceId")
                 
                 // Log subscription status for debugging
                 val status = supabaseRealTimeRepository.getSubscriptionStatus()
-                Log.d("AppViewModel", "Subscription status: $status")
+                Log.d("AppViewModel", "📊 Subscription status: $status")
+                
+                // Test realtime connection
+                Log.d("AppViewModel", "🧪 Testing realtime connection...")
+                supabaseRealTimeRepository.testRealtimeConnection(deviceId)
                 
                 // Validate subscriptions after setup
-                validateAllSubscriptions(deviceId)
+                validateAllSubscriptions()
 
             } catch (e: Exception) {
-                Log.e("AppViewModel", "Error in subcribeAllChannels: ${e.message}", e)
-                _uiState.update { it.copy(error = "Failed to setup subscriptions: ${e.message}") }
+                Log.e("AppViewModel", "❌ Error in subcribeAllChannels: ${e.message}", e)
+                _uiState.update { it.copy(error = "Failed to setup unified subscriptions: ${e.message}") }
             }
         }
     }
@@ -1943,7 +1851,7 @@ fun uploadScreenShotFileBitmap( organizationId: String,
     /**
      * Validate that all subscriptions are working properly
      */
-    private suspend fun validateAllSubscriptions(deviceId: String) {
+    private suspend fun validateAllSubscriptions() {
         try {
             delay(2000) // Wait for subscriptions to stabilize
             
@@ -1951,31 +1859,36 @@ fun uploadScreenShotFileBitmap( organizationId: String,
             Log.d("AppViewModel", "🔍 Subscription validation: $metrics")
             
             val activeChannelsCount = metrics["activeChannelsCount"] as? Int ?: 0
+            val channelConfigsCount = metrics["channelConfigsCount"] as? Int ?: 0
             val isConnected = metrics["isConnected"] as? Boolean ?: false
             
             if (activeChannelsCount == 0) {
-                Log.w("AppViewModel", "⚠️ No active subscriptions found, retrying...")
+                Log.w("AppViewMoSubscription validation:del", "⚠️ No active subscriptions found, retrying...")
                 // Retry subscriptions - need to get context from somewhere
                 // subcribeAllChannels(context, deviceId) // Commented out to avoid context issue
             } else if (!isConnected) {
                 Log.w("AppViewModel", "⚠️ Subscriptions active but no connection, forcing reconnect...")
                 supabaseRealTimeRepository.forceReconnectForInstantUpdates()
+            } else if (activeChannelsCount < channelConfigsCount) {
+                Log.w("AppViewModel", "⚠️ Missing channels detected ($activeChannelsCount/$channelConfigsCount), forcing resubscription...")
+                supabaseRealTimeRepository.forceResubscribeAllChannels()
             } else {
-                Log.d("AppViewModel", "✅ All subscriptions validated successfully")
+                Log.d("AppViewModel", "✅ All subscriptions validated successfully ($activeChannelsCount/$channelConfigsCount)")
             }
             
         } catch (e: Exception) {
             Log.e("AppViewModel", "Error validating subscriptions: ${e.message}")
         }
     }
+    
+    /**
+     * Manually trigger resubscription of all channels (for debugging)
+     */
+    fun forceResubscribeAllChannels() {
+        Log.d("AppViewModel", "🔄 Manually triggering resubscription of all channels...")
+        supabaseRealTimeRepository.forceResubscribeAllChannels()
+    }
 
-    // Helper data class for subscription tasks
-    private data class SubscriptionTask(
-        val name: String,
-        val channelId: String,
-        val unsubscribe: () -> String?,
-        val subscribe: () -> Unit
-    )
     fun signIn(context:Context,email: String?, password: String?) {
         viewModelScope.launch {
             // Validate input parameters
@@ -2405,22 +2318,9 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                              isDownloading = false,
                              downloadProgress = null
                          ) }
-                     }
-/*
-                     _uiState.update { it.copy(
-                         isPlaylistMode = false,
-                         playerContainers = emptyList(),
-                         playlistConfig = null,
-                         playlistScheduleJsonConfig = null,
-                         playlistId = "",
-                         playlist_update_timestamp = "",
-                         downloadCompleted = false,
-                         isDownloading = false,
-                         downloadProgress = null
-                     ) }
-*/
+                    }
 
-                 }
+                }
 
              }
              catch (e: Exception){
@@ -2724,7 +2624,6 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                 sharedPreferencesManager.clearPlaylistData(context)
                 
                 // Also clear the playlist timestamp
-               // clearPlaylistTimestamp(context)
                 
                 _uiState.update { it.copy(
                     downloadCompleted = false,
@@ -2749,7 +2648,6 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                 sharedPreferencesManager.clearSchedulePlaylistData(context)
 
                 // Also clear the playlist timestamp
-              //  clearPlaylistTimestamp(context)
 
                 _uiState.update { it.copy(
                     downloadCompleted = false,

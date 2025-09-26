@@ -34,10 +34,7 @@ data class AppState(
     val playlistId: String = "",
     val playlist_update_timestamp: String="",
     val currentUser: String?=null,
-    val isScheduleSubscriptionActive: Boolean = false,
-    val isPlaylistSubscriptionActive: Boolean = false,
-    val isOtpSubscriptionActive: Boolean = false,
-    val isApkVersionSubscriptionActive: Boolean = false,
+    val isAllTableSubscriptionActive: Boolean = false,
     val isConnected: Boolean=false,
     val updateInfo: UpdateInfo?=null,
     val screenCaptureInfo: ScreenCaptureInfo?=null,
@@ -45,7 +42,8 @@ data class AppState(
     var activity: Activity?=null,
     val actionReq:String?=null,
     val actionReqId: Long?=null,
-    val actionSubscribeAllChannelReqId: Long?=null
+    val actionSubscribeAllChannelReqId: Long?=null,
+    val isRealtimeConnected: Boolean = false
 
 
 )
