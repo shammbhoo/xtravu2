@@ -489,13 +489,98 @@ class SupabaseRepository @Inject constructor(
         }
     }
 
+    suspend fun subscribeToDeviceChanges(deviceId: String): Flow<Otp> {
+        Log.d("SupabaseRepository", "Starting subscription to device changes for deviceId: $deviceId")
+
+        try {
+            // Connect first
+            // Use improved connection management
+            supabaseConfig.ensureRealtimeConnection()
+            Log.d("SupabaseRepository", "Realtime connection established")
+
+            // Remove previous channel if exists
+            deviceChannel?.let {
+                it.unsubscribe()
+                supabaseConfig.realtime.removeChannel(it)
+            }
+            val channelID="realtime:public:otp_$deviceId"
+            val channel: RealtimeChannel = supabaseConfig.realtime.channel(channelID)
+            deviceChannel = channel
+
+            Log.d("SupabaseRepository", "Channel created: $channelID")
+
+            // Create flow for changes
+            val flow = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
+                table = "otp"
+                filter = "device_id=eq.$deviceId"
+            }
+                .filter { action ->
+                    Log.d("SupabaseRepository", "Received action: $action")
+                    action is PostgresAction.Insert || action is PostgresAction.Update
+                }
+                .map { action ->
+                    Log.d("SupabaseRepository", "Processing action: $action")
+                    val record = when (action) {
+                        is PostgresAction.Insert -> {
+                            Log.d("SupabaseRepository", "Insert action record: ${action.record}")
+                            action.record
+                        }
+                        is PostgresAction.Update -> {
+                            Log.d("SupabaseRepository", "Update action record: ${action.record}")
+                            action.record
+                        }
+                        else -> {
+                            Log.d("SupabaseRepository", "Unknown action type: ${action.javaClass.simpleName}")
+                            emptyMap()
+                        }
+                    }
+
+                    Log.d("SupabaseRepository", "Raw record data: $record")
+
+                    // Check if record is empty
+                    if (record.isEmpty()) {
+                        Log.w("SupabaseRepository", "Empty record received from Supabase")
+                    }
+
+                    val gson = Gson()
+                    // val json = gson.toJson(record)
+                    val otpData: Otp = gson.fromJson("$record", Otp::class.java)
+                    println("by  otp data deviceEmaildeviceEmail::"+otpData.device_email)
+                    println("otpData::$otpData")
+
+                    val deviceEmail=record["device_email"]
+                    println("deviceEmaildeviceEmail::$deviceEmail")
 
 
+                    Log.d("SupabaseRepository", "Created Otp object: $otpData")
+                    otpData
+                }
+
+            // Must subscribe AFTER setting flow
+            channel.subscribe(blockUntilSubscribed = true)
+            Log.d("SupabaseRepository", "Channel subscribed successfully")
+
+            return flow
+
+        } catch (e: Exception) {
+            Log.e("SupabaseRepository", "Error in subscribeToDeviceChanges: ${e.message}", e)
+            throw e
+        }
+    }
+    suspend fun stopDeviceChangesSubscription() {
+        deviceChannel?.let {
+            it.unsubscribe()
+            supabaseConfig.realtime.removeChannel(it)
+            deviceChannel = null
+        }
+    }
     sealed class ScheduleChange {
         data class Insert(val data: ScheduleJsonConfig) : ScheduleChange()
         data class Update(val data: ScheduleJsonConfig) : ScheduleChange()
         data class Delete(val oldData: ScheduleJsonConfig) : ScheduleChange()
     }
+
+
     suspend fun subscribeToCheckScheduleJsonUpdated(deviceId: String): Flow<ScheduleChange>{
         println("schedule DeviceId::$deviceId")
         return flow {
@@ -510,7 +595,7 @@ class SupabaseRepository @Inject constructor(
                             continue
                         }
                     }
-                    
+
                     // Use improved connection management
                     supabaseConfig.ensureRealtimeConnection()
 
@@ -550,16 +635,16 @@ class SupabaseRepository @Inject constructor(
                                             println("Successfully fetched full schedule data: ${fullData.getOrNull()}")
                                             ScheduleChange.Update(fullData.getOrNull()!!)
                                         } else {
-                                              fullData.fold(onSuccess = {supabaseConfig->
-                                                  println("Success fetching full schedule data: $supabaseConfig")
-                                                  ScheduleChange.Update(supabaseConfig!!)
-                                               },
-                                                  onFailure = {e->
-                                                      Log.e("SupabaseRepository", "Error fetching full schedule data: ${e.message}", e)
-                                                      throw e
-                                                  })
+                                            fullData.fold(onSuccess = {supabaseConfig->
+                                                println("Success fetching full schedule data: $supabaseConfig")
+                                                ScheduleChange.Update(supabaseConfig!!)
+                                            },
+                                                onFailure = {e->
+                                                    Log.e("SupabaseRepository", "Error fetching full schedule data: ${e.message}", e)
+                                                    throw e
+                                                })
 
-                                           // throw Exception("Failed to fetch updated schedule data: ${fullData.exceptionOrNull()?.message}")
+                                            // throw Exception("Failed to fetch updated schedule data: ${fullData.exceptionOrNull()?.message}")
                                         }
                                     } catch (e: Exception) {
                                         Log.e("SupabaseRepository", "Error fetching full schedule data: ${e.message}", e)
@@ -633,10 +718,10 @@ class SupabaseRepository @Inject constructor(
                         Log.d("SupabaseRepository", "Schedule subscription cancelled (expected during restart): ${e.message}")
                         return@flow // Don't treat cancellation as an error, exit the flow
                     }
-                    
+
                     e.printStackTrace()
                     Log.e("SupabaseRepository", "Realtime Schedule subscription failed: ${e.message}", e)
-                    
+
                     // Log specific error details for debugging
                     when (e) {
                         is java.net.SocketTimeoutException -> Log.e("SupabaseRepository", "Schedule subscription - Network timeout error")
@@ -645,13 +730,16 @@ class SupabaseRepository @Inject constructor(
                         is io.github.jan.supabase.exceptions.RestException -> Log.e("SupabaseRepository", "Schedule subscription - Supabase REST API error: ${e.message}")
                         else -> Log.e("SupabaseRepository", "Schedule subscription - Unknown error type: ${e.javaClass.simpleName}")
                     }
-                    
+
                     delay(5000) // wait 5s before retry
                     Log.d("SupabaseRepository", "Schedule Retrying subscription...")
                 }
             }
         }
     }
+
+
+
     private fun normalizeSupabaseRecord(record: Map<String, Any?>): Map<String, Any?> {
         return record.mapValues { (_, value) ->
             when (value) {

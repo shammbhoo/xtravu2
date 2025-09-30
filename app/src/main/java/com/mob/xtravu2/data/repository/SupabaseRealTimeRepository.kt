@@ -16,9 +16,13 @@ import io.github.jan.supabase.realtime.PostgresAction
 import io.github.jan.supabase.realtime.RealtimeChannel
 import io.github.jan.supabase.realtime.channel
 import io.github.jan.supabase.realtime.postgresChangeFlow
+import io.github.jan.supabase.postgrest.query.Columns
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.*
+import kotlinx.datetime.Clock
+import kotlinx.datetime.Instant
+import kotlin.time.Duration.Companion.minutes
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -53,7 +57,76 @@ class SupabaseRealTimeRepository @Inject constructor(
      */
     fun initializeMetricsLogger(context: Context) {
         metricsLogger = RealtimeMetricsLogger(context)
-        Log.d("SupabaseRepo", "Metrics logger initialized")
+        Log.d("SupabaseRealTimeRepository", "Metrics logger initialized")
+    }
+    
+    /**
+     * Ensure JWT token is valid and refresh if needed
+     */
+    suspend fun ensureValidSession(): Boolean {
+        return try {
+            val session = supabaseConfig.auth.currentSessionOrNull()
+            if (session == null) {
+                Log.w("SupabaseRealTimeRepository", "No active session found")
+                return false
+            }
+
+            val now: Instant = Clock.System.now()
+            val expiresAt: Instant? = session.expiresAt
+
+            if (expiresAt != null && expiresAt < now) {
+                Log.w("SupabaseRealTimeRepository", "JWT token expired, attempting refresh...")
+                return try {
+                    // Refresh with the current refreshToken
+                    supabaseConfig.auth.refreshSession(session.refreshToken)
+                    Log.d("SupabaseRealTimeRepository", "✅ JWT token refreshed successfully")
+                    true
+                } catch (e: Exception) {
+                    Log.e("SupabaseRealTimeRepository", "❌ Failed to refresh JWT token: ${e.message}")
+                    false
+                }
+            }
+            
+            Log.d("SupabaseRealTimeRepository", "✅ JWT token is valid")
+            true
+        } catch (e: Exception) {
+            Log.e("SupabaseRealTimeRepository", "❌ Error checking JWT token validity: ${e.message}")
+            false
+        }
+    }
+    
+    /**
+     * Check if JWT token is expired or will expire soon
+     */
+    private suspend fun isTokenExpiredOrExpiringSoon(bufferMinutes: Int = 5): Boolean {
+        return try {
+            val session = supabaseConfig.auth.currentSessionOrNull()
+            if (session == null) {
+                Log.w("SupabaseRealTimeRepository", "No active session found")
+                return true
+            }
+
+            val now: Instant = Clock.System.now()
+            val expiresAt: Instant? = session.expiresAt
+
+            if (expiresAt == null) {
+                Log.w("SupabaseRealTimeRepository", "No expiration time found in session")
+                return true
+            }
+
+            // Check if token is expired or will expire within buffer time
+            val bufferTime = bufferMinutes.minutes
+            val isExpiredOrExpiringSoon = expiresAt < now.plus(bufferTime)
+            
+            if (isExpiredOrExpiringSoon) {
+                Log.w("SupabaseRealTimeRepository", "JWT token expired or expiring soon (expires: $expiresAt, now: $now)")
+            }
+            
+            isExpiredOrExpiringSoon
+        } catch (e: Exception) {
+            Log.e("SupabaseRealTimeRepository", "Error checking token expiry: ${e.message}")
+            true // Assume expired on error
+        }
     }
     
     /**
@@ -84,20 +157,33 @@ class SupabaseRealTimeRepository @Inject constructor(
         // Sync connection state first
         syncConnectionState()
         
+        // Check JWT token validity first
+        if (!ensureValidSession()) {
+            Log.w("SupabaseRealTimeRepository", "❌ JWT token invalid or expired, cannot establish connection")
+            isConnected = false
+            _isOnline.value = false
+            throw Exception("JWT token invalid or expired")
+        }
+        
         if (isConnected) {
-            // Validate connection is still alive
-            if (validateConnection()) {
-                Log.d("SupabaseRepo", "Realtime connection validated and active")
+            // Validate connection is still alive and token is still valid
+            if (validateConnection() && !isTokenExpiredOrExpiringSoon()) {
+                Log.d("SupabaseRealTimeRepository", "Realtime connection validated and active")
                 return
             } else {
-                Log.w("SupabaseRepo", "Connection state was false, reconnecting...")
+                Log.w("SupabaseRealTimeRepository", "Connection state was false or token expired, reconnecting...")
                 isConnected = false
                 _isOnline.value = false
             }
         }
 
         try {
-            Log.d("SupabaseRepo", "🔄 Establishing realtime connection...")
+            Log.d("SupabaseRealTimeRepository", "🔄 Establishing realtime connection...")
+            
+            // Ensure token is still valid before connecting
+            if (!ensureValidSession()) {
+                throw Exception("JWT token invalid or expired")
+            }
             
             // Use SupabaseConfig's connection management
             supabaseConfig.ensureRealtimeConnection()
@@ -109,7 +195,7 @@ class SupabaseRealTimeRepository @Inject constructor(
             if (validateConnection()) {
                 isConnected = true
                 _isOnline.value = true
-                Log.d("SupabaseRepo", "✅ Realtime connected and validated")
+                Log.d("SupabaseRealTimeRepository", "✅ Realtime connected and validated")
                 resubscribeAllChannels()
                 logMetricsToFile("Connection established and validated")
             } else {
@@ -118,7 +204,7 @@ class SupabaseRealTimeRepository @Inject constructor(
         } catch (e: Exception) {
             isConnected = false
             _isOnline.value = false
-            Log.w("SupabaseRepo", "❌ Realtime connect failed: ${e.message}")
+            Log.w("SupabaseRealTimeRepository", "❌ Realtime connect failed: ${e.message}")
             logMetricsToFile("Connection failed: ${e.message}")
             scheduleReconnect()
             throw e
@@ -130,15 +216,21 @@ class SupabaseRealTimeRepository @Inject constructor(
      */
     private suspend fun validateConnection(): Boolean {
         return try {
+            // First check JWT token validity
+            if (!ensureValidSession()) {
+                Log.w("SupabaseRealTimeRepository", "❌ JWT token invalid during connection validation")
+                return false
+            }
+            
             // Test with a simple ping
             val testChannel = supabaseConfig.realtime.channel("validation_${System.currentTimeMillis()}")
             testChannel.subscribe(blockUntilSubscribed = true)
             testChannel.unsubscribe()
             supabaseConfig.realtime.removeChannel(testChannel)
-            Log.d("SupabaseRepo", "✅ Connection validation successful")
+            Log.d("SupabaseRealTimeRepository", "✅ Connection validation successful")
             true
         } catch (e: Exception) {
-            Log.w("SupabaseRepo", "❌ Connection validation failed: ${e.message}")
+            Log.w("SupabaseRealTimeRepository", "❌ Connection validation failed: ${e.message}")
             false
         }
     }
@@ -155,21 +247,32 @@ class SupabaseRealTimeRepository @Inject constructor(
                     delay(baseDelay * (1 shl retryCount)) // Exponential backoff: 2s, 4s, 8s, 16s, 32s
                     retryCount++
                     
-                    Log.d("SupabaseRepo", "Reconnection attempt $retryCount/$maxRetries")
+                    Log.d("SupabaseRealTimeRepository", "Reconnection attempt $retryCount/$maxRetries")
+                    
+                    // Check JWT token validity before reconnecting
+                    if (!ensureValidSession()) {
+                        Log.w("SupabaseRealTimeRepository", "JWT token invalid during reconnection attempt $retryCount")
+                        _isOnline.value = false
+                        if (retryCount >= maxRetries) {
+                            Log.e("SupabaseRealTimeRepository", "Max reconnection attempts reached due to invalid JWT token")
+                            break
+                        }
+                        continue
+                    }
                     
                     // Use SupabaseConfig's connection management
                     supabaseConfig.ensureRealtimeConnection()
                     isConnected = true
                     _isOnline.value = true
-                    Log.d("SupabaseRepo", "Realtime reconnected on attempt $retryCount")
+                    Log.d("SupabaseRealTimeRepository", "Realtime reconnected on attempt $retryCount")
                     resubscribeAllChannels()
                     break
                 } catch (e: Exception) {
                     _isOnline.value = false
-                    Log.w("SupabaseRepo", "Retry $retryCount failed: ${e.message}")
+                    Log.w("SupabaseRealTimeRepository", "Retry $retryCount failed: ${e.message}")
                     
                     if (retryCount >= maxRetries) {
-                        Log.e("SupabaseRepo", "Max reconnection attempts reached, giving up")
+                        Log.e("SupabaseRealTimeRepository", "Max reconnection attempts reached, giving up")
                         break
                     }
                 }
@@ -211,10 +314,10 @@ class SupabaseRealTimeRepository @Inject constructor(
                 try {
                     send(data as T)
                 } catch (e: kotlinx.coroutines.CancellationException) {
-                    Log.d("SupabaseRepo", "Subscription $subscriptionKey collector cancelled (expected)")
+                    Log.d("SupabaseRealTimeRepository", "Subscription $subscriptionKey collector cancelled (expected)")
                     throw e
                 } catch (e: Exception) {
-                    Log.e("SupabaseRepo", "Error sending data from subscription $subscriptionKey: ${e.message}")
+                    Log.e("SupabaseRealTimeRepository", "Error sending data from subscription $subscriptionKey: ${e.message}")
                 }
             }
 
@@ -233,7 +336,7 @@ class SupabaseRealTimeRepository @Inject constructor(
                 collector = collector
             )
 
-            Log.d("SupabaseRepo", "✅ Added subscription for $table with key=$subscriptionKey to unified channel")
+            Log.d("SupabaseRealTimeRepository", "✅ Added subscription for $table with key=$subscriptionKey to unified channel")
 
             // Wait for flow to be cancelled
             awaitClose {
@@ -247,7 +350,7 @@ class SupabaseRealTimeRepository @Inject constructor(
                     // Remove from channel configs
                     channelConfigs.remove(subscriptionKey)
                     
-                    Log.d("SupabaseRepo", "✅ Removed subscription $subscriptionKey from unified channel")
+                    Log.d("SupabaseRealTimeRepository", "✅ Removed subscription $subscriptionKey from unified channel")
                     
                     // If no more subscriptions, cleanup unified channel
                     if (tableSubscriptions.isEmpty()) {
@@ -256,15 +359,15 @@ class SupabaseRealTimeRepository @Inject constructor(
                         }
                     }
                 } catch (e: Exception) {
-                    Log.e("SupabaseRepo", "Error during subscription cleanup: ${e.message}")
+                    Log.e("SupabaseRealTimeRepository", "Error during subscription cleanup: ${e.message}")
                 }
             }
 
         } catch (e: kotlinx.coroutines.CancellationException) {
-            Log.d("SupabaseRepo", "Subscription to $table cancelled (expected)")
+            Log.d("SupabaseRealTimeRepository", "Subscription to $table cancelled (expected)")
             throw e
         } catch (e: Exception) {
-            Log.e("SupabaseRepo", "Error subscribing to $table: ${e.message}", e)
+            Log.e("SupabaseRealTimeRepository", "Error subscribing to $table: ${e.message}", e)
             throw e
         }
     }
@@ -274,7 +377,7 @@ class SupabaseRealTimeRepository @Inject constructor(
      */
     suspend fun initializeUnifiedChannel() {
         try {
-            Log.d("SupabaseRepo", "🔄 Initializing unified channel for all table subscriptions...")
+            Log.d("SupabaseRealTimeRepository", "🔄 Initializing unified channel for all table subscriptions...")
             
             // Create unified channel
             unifiedChannel = supabaseConfig.realtime.channel(UNIFIED_CHANNEL_ID)
@@ -285,7 +388,7 @@ class SupabaseRealTimeRepository @Inject constructor(
             
             for ((table, subscriptions) in tableSubscriptions) {
                 if (subscriptions.isNotEmpty()) {
-                    Log.d("SupabaseRepo", "🔄 Setting up postgresChangeFlow for table: $table")
+                    Log.d("SupabaseRealTimeRepository", "🔄 Setting up postgresChangeFlow for table: $table")
                     
                     val flow = unifiedChannel!!.postgresChangeFlow<PostgresAction>(schema = "public") {
                         this.table = table
@@ -305,9 +408,9 @@ class SupabaseRealTimeRepository @Inject constructor(
                                     else -> emptyMap()
                                 }
 
-                                Log.d("SupabaseRepo", "📡 Unified channel received update for table: $table, action: ${action::class.simpleName}")
-                                Log.d("SupabaseRepo", "📡 Action details: $action")
-                                Log.d("SupabaseRepo", "📡 Record data: $record")
+                                Log.d("SupabaseRealTimeRepository", "📡 Unified channel received update for table: $table, action: ${action::class.simpleName}")
+                                Log.d("SupabaseRealTimeRepository", "📡 Action details: $action")
+                                Log.d("SupabaseRealTimeRepository", "📡 Record data: $record")
 
                                 // Process each subscription for this table
                                 for ((subscriptionKey, collector) in subscriptions) {
@@ -318,7 +421,8 @@ class SupabaseRealTimeRepository @Inject constructor(
                                             // Check if this action type matches the subscription's filter
                                             val matchesFilter = config.onlyEvents.any { it.isInstance(action) }
                                             
-                                            Log.d("SupabaseRepo", "🔍 Checking subscription $subscriptionKey: matchesFilter=$matchesFilter, filter=${config.filter}")
+                                            Log.d("SupabaseRealTimeRepository", "🔍 Checking subscription $subscriptionKey: matchesFilter=$matchesFilter, filter=${config.filter}")
+                                            Log.d("SupabaseRealTimeRepository", "🔍 Raw record data: $record")
                                             
                                             if (matchesFilter) {
                                                 // Apply device_id filtering for device-specific tables
@@ -326,13 +430,15 @@ class SupabaseRealTimeRepository @Inject constructor(
                                                     val deviceId = config.filter.substringAfter("device_id=eq.")
                                                     val recordDeviceId = record["device_id"]?.toString()?.removeSurrounding("\"")
                                                     val matchesDeviceId = recordDeviceId == deviceId
-                                                    Log.d("SupabaseRepo", "🔍 Device ID check: record=$recordDeviceId, filter=$deviceId, matches=$matchesDeviceId")
+                                                    Log.d("SupabaseRealTimeRepository", "🔍 Device ID check: record=$recordDeviceId, filter=$deviceId, matches=$matchesDeviceId")
+                                                    Log.d("SupabaseRealTimeRepository", "🔍 Device ID comparison: '$recordDeviceId' == '$deviceId' = $matchesDeviceId")
                                                     matchesDeviceId
                                                 } else if (config.filter.contains("id=eq.")) {
                                                     val id = config.filter.substringAfter("id=eq.")
                                                     val recordId = record["id"]?.toString()?.removeSurrounding("\"")
                                                     val matchesId = recordId == id
-                                                    Log.d("SupabaseRepo", "🔍 ID check: record=$recordId, filter=$id, matches=$matchesId")
+                                                    Log.d("SupabaseRealTimeRepository", "🔍 ID check: record=$recordId, filter=$id, matches=$matchesId")
+                                                    Log.d("SupabaseRealTimeRepository", "🔍 ID comparison: '$recordId' == '$id' = $matchesId")
                                                     matchesId
                                                 } else {
                                                     true // No specific filter, process all
@@ -341,7 +447,11 @@ class SupabaseRealTimeRepository @Inject constructor(
                                                 if (shouldProcess) {
                                                     try {
                                                         println("Process Record Data::$record")
-                                                        val recordJson =record.toString()
+                                                        
+                                                        // Convert record to proper JSON string using Gson
+                                                        val recordJson = record.toString()
+                                                        Log.d("SupabaseRealTimeRepository", "🔍 Record JSON: $recordJson")
+                                                        
                                                         val typedRecord = when (config.clazz) {
                                                             Devices::class.java -> Gson().fromJson(recordJson, Devices::class.java)
                                                             ScheduleJsonConfig::class.java -> Gson().fromJson(recordJson, ScheduleJsonConfig::class.java)
@@ -349,7 +459,7 @@ class SupabaseRealTimeRepository @Inject constructor(
                                                             ScreenCaptureInfo::class.java -> Gson().fromJson(recordJson, ScreenCaptureInfo::class.java)
                                                             Otp::class.java -> Gson().fromJson(recordJson, Otp::class.java)
                                                             else -> {
-                                                                Log.w("SupabaseRepo", "Unknown class type: ${config.clazz.simpleName}, using raw record")
+                                                                Log.w("SupabaseRealTimeRepository", "Unknown class type: ${config.clazz.simpleName}, using raw record")
                                                                 record
                                                             }
                                                         }
@@ -358,39 +468,40 @@ class SupabaseRealTimeRepository @Inject constructor(
                                                         // Call the collector
                                                         collector(typedRecord)
                                                         
-                                                        Log.d("SupabaseRepo", "✅ Processed subscription $subscriptionKey for table $table")
+                                                        Log.d("SupabaseRealTimeRepository", "✅ Processed subscription $subscriptionKey for table $table")
                                                     } catch (e: Exception) {
-                                                        Log.e("SupabaseRepo", "Error converting record to ${config.clazz.simpleName}: ${e.message}")
+                                                        Log.e("SupabaseRealTimeRepository", "Error converting record to ${config.clazz.simpleName}: ${e.message}")
+                                                        e.printStackTrace()
                                                         // Still call the collector with the raw record
                                                         collector(record)
-                                                        Log.d("SupabaseRepo", "✅ Processed subscription $subscriptionKey for table $table (raw record)")
+                                                        Log.d("SupabaseRealTimeRepository", "✅ Processed subscription $subscriptionKey for table $table (raw record)")
                                                     }
                                                 } else {
-                                                    Log.d("SupabaseRepo", "⏭️ Skipped subscription $subscriptionKey - filter mismatch")
+                                                    Log.d("SupabaseRealTimeRepository", "⏭️ Skipped subscription $subscriptionKey - filter mismatch")
                                                 }
                                             } else {
-                                                Log.d("SupabaseRepo", "⏭️ Skipped subscription $subscriptionKey - action type mismatch")
+                                                Log.d("SupabaseRealTimeRepository", "⏭️ Skipped subscription $subscriptionKey - action type mismatch")
                                             }
                                         }
                                     } catch (e: Exception) {
-                                        Log.e("SupabaseRepo", "Error processing subscription $subscriptionKey: ${e.message}")
+                                        Log.e("SupabaseRealTimeRepository", "Error processing subscription $subscriptionKey: ${e.message}")
                                     }
                                 }
                                 
                             } catch (e: Exception) {
-                                Log.e("SupabaseRepo", "Error processing unified channel update for table $table: ${e.message}")
+                                Log.e("SupabaseRealTimeRepository", "Error processing unified channel update for table $table: ${e.message}")
                             }
                         }
                         .catch { e ->
-                            Log.e("SupabaseRepo", "Error in unified channel flow for table $table: ${e.message}")
+                            Log.e("SupabaseRealTimeRepository", "Error in unified channel flow for table $table: ${e.message}")
                             // Attempt to recover
                             try {
-                                Log.d("SupabaseRepo", "🔄 Attempting to recover unified channel for table $table...")
+                                Log.d("SupabaseRealTimeRepository", "🔄 Attempting to recover unified channel for table $table...")
                                 delay(2000)
                                 cleanupUnifiedChannel()
                                 initializeUnifiedChannel()
                             } catch (recoveryError: Exception) {
-                                Log.e("SupabaseRepo", "Failed to recover unified channel for table $table: ${recoveryError.message}")
+                                Log.e("SupabaseRealTimeRepository", "Failed to recover unified channel for table $table: ${recoveryError.message}")
                             }
                         }
                         .map { Unit } // Convert to Unit flow
@@ -403,20 +514,20 @@ class SupabaseRealTimeRepository @Inject constructor(
             if (flows.isNotEmpty()) {
                 val mergedFlow = flows.merge()
                 unifiedChannelJob = CoroutineScope(Dispatchers.IO).launch {
-                    Log.d("SupabaseRepo", "🔄 Starting unified channel flow collection with ${flows.size} table flows")
+                    Log.d("SupabaseRealTimeRepository", "🔄 Starting unified channel flow collection with ${flows.size} table flows")
                     mergedFlow.collect()
                 }
             } else {
-                Log.w("SupabaseRepo", "⚠️ No flows to collect for unified channel")
+                Log.w("SupabaseRealTimeRepository", "⚠️ No flows to collect for unified channel")
             }
 
             // Subscribe the unified channel
             unifiedChannel!!.subscribe(blockUntilSubscribed = true)
             
-            Log.d("SupabaseRepo", "✅ Unified channel initialized and subscribed successfully for ${flows.size} tables")
+            Log.d("SupabaseRealTimeRepository", "✅ Unified channel initialized and subscribed successfully for ${flows.size} tables")
             
         } catch (e: Exception) {
-            Log.e("SupabaseRepo", "❌ Failed to initialize unified channel: ${e.message}")
+            Log.e("SupabaseRealTimeRepository", "❌ Failed to initialize unified channel: ${e.message}")
             throw e
         }
     }
@@ -426,7 +537,7 @@ class SupabaseRealTimeRepository @Inject constructor(
      */
     suspend fun cleanupUnifiedChannel() {
         try {
-            Log.d("SupabaseRepo", "🔄 Cleaning up unified channel...")
+            Log.d("SupabaseRealTimeRepository", "🔄 Cleaning up unified channel...")
             
             unifiedChannelJob?.cancel()
             unifiedChannelJob = null
@@ -439,10 +550,10 @@ class SupabaseRealTimeRepository @Inject constructor(
             unifiedChannel = null
             activeChannels.remove(UNIFIED_CHANNEL_ID)
             
-            Log.d("SupabaseRepo", "✅ Unified channel cleaned up successfully")
+            Log.d("SupabaseRealTimeRepository", "✅ Unified channel cleaned up successfully")
             
         } catch (e: Exception) {
-            Log.e("SupabaseRepo", "Error cleaning up unified channel: ${e.message}")
+            Log.e("SupabaseRealTimeRepository", "Error cleaning up unified channel: ${e.message}")
         }
     }
 
@@ -450,15 +561,15 @@ class SupabaseRealTimeRepository @Inject constructor(
      * Resubscribe all channels safely with queued event handling (unified channel approach)
      */
     suspend fun resubscribeAllChannels() {
-        Log.d("SupabaseRepo", "🔄 Starting resubscription of unified channel...")
+        Log.d("SupabaseRealTimeRepository", "🔄 Starting resubscription of unified channel...")
         
         if (channelConfigs.isEmpty()) {
-            Log.w("SupabaseRepo", "⚠️ No channel configs found to resubscribe")
+            Log.w("SupabaseRealTimeRepository", "⚠️ No channel configs found to resubscribe")
             return
         }
         
-        Log.d("SupabaseRepo", "📋 Found ${channelConfigs.size} channel configs to resubscribe")
-        Log.d("SupabaseRepo", "⏰ Any backend changes during unsubscribe period will be automatically received")
+        Log.d("SupabaseRealTimeRepository", "📋 Found ${channelConfigs.size} channel configs to resubscribe")
+        Log.d("SupabaseRealTimeRepository", "⏰ Any backend changes during unsubscribe period will be automatically received")
         
         try {
             // Cleanup existing unified channel
@@ -478,17 +589,17 @@ class SupabaseRealTimeRepository @Inject constructor(
                 tableSubscriptions[table]!![subscriptionKey] = config.collector as suspend (Any?) -> Unit
             }
             
-            Log.d("SupabaseRepo", "✅ Successfully resubscribed unified channel with ${channelConfigs.size} subscriptions")
+            Log.d("SupabaseRealTimeRepository", "✅ Successfully resubscribed unified channel with ${channelConfigs.size} subscriptions")
             
         } catch (e: Exception) {
-            Log.e("SupabaseRepo", "❌ Failed to resubscribe unified channel: ${e.message}")
+            Log.e("SupabaseRealTimeRepository", "❌ Failed to resubscribe unified channel: ${e.message}")
         }
         
         // Log final status and wait for queued events to be processed
         delay(2000) // Wait for queued events to be processed
         val finalMetrics = getRealtimePerformanceMetrics()
-        Log.d("SupabaseRepo", "🔄 Resubscription completed. Final status: $finalMetrics")
-        Log.d("SupabaseRepo", "✅ All queued events from unsubscribe period have been processed")
+        Log.d("SupabaseRealTimeRepository", "🔄 Resubscription completed. Final status: $finalMetrics")
+        Log.d("SupabaseRealTimeRepository", "✅ All queued events from unsubscribe period have been processed")
     }
 
     suspend fun unsubscribe(table: String, filter: String) {
@@ -503,7 +614,7 @@ class SupabaseRealTimeRepository @Inject constructor(
         // Remove from channel configs
         channelConfigs.remove(subscriptionKey)
         
-        Log.d("SupabaseRepo", "Unsubscribed subscription: $subscriptionKey")
+        Log.d("SupabaseRealTimeRepository", "Unsubscribed subscription: $subscriptionKey")
         
         // If no more subscriptions, cleanup unified channel
         if (channelConfigs.isEmpty()) {
@@ -521,9 +632,9 @@ class SupabaseRealTimeRepository @Inject constructor(
             channelConfigs.clear()
             tableSubscriptions.clear()
             
-            Log.d("SupabaseRepo", "Unsubscribed all channels and cleaned up unified channel")
+            Log.d("SupabaseRealTimeRepository", "Unsubscribed all channels and cleaned up unified channel")
         } catch (e: Exception) {
-            Log.e("SupabaseRepo", "Error unsubscribing all channels: ${e.message}")
+            Log.e("SupabaseRealTimeRepository", "Error unsubscribing all channels: ${e.message}")
         }
     }
 
@@ -550,14 +661,14 @@ class SupabaseRealTimeRepository @Inject constructor(
             // Remove from channel configs
             channelConfigs.remove(subscriptionKey)
             
-            Log.d("SupabaseRepo", "Successfully unsubscribed from subscription: $subscriptionKey")
+            Log.d("SupabaseRealTimeRepository", "Successfully unsubscribed from subscription: $subscriptionKey")
             
             // If no more subscriptions, cleanup unified channel
             if (channelConfigs.isEmpty()) {
                 cleanupUnifiedChannel()
             }
         } catch (e: Exception) {
-            Log.e("SupabaseRepo", "Error unsubscribing from subscription $table:$filter: ${e.message}")
+            Log.e("SupabaseRealTimeRepository", "Error unsubscribing from subscription $table:$filter: ${e.message}")
             // Still remove from our tracking even if unsubscribe failed
             val subscriptionKey = "${table}_${filter}"
             channelConfigs.remove(subscriptionKey)
@@ -581,12 +692,38 @@ class SupabaseRealTimeRepository @Inject constructor(
     }
     
     /**
+     * Get detailed subscription information for debugging
+     */
+    fun getDetailedSubscriptionInfo(): Map<String, Any> {
+        return mapOf(
+            "isConnected" to isConnected,
+            "unifiedChannelActive" to (unifiedChannel != null),
+            "unifiedChannelJobActive" to (unifiedChannelJob?.isActive ?: false),
+            "activeChannelsCount" to activeChannels.size,
+            "channelConfigsCount" to channelConfigs.size,
+            "tableSubscriptionsCount" to tableSubscriptions.values.sumOf { it.size },
+            "isOnline" to _isOnline.value,
+            "supabaseConfigConnected" to supabaseConfig.isRealtimeConnected(),
+            "activeChannels" to activeChannels.keys.toList(),
+            "channelConfigs" to channelConfigs.mapValues { (key, config) ->
+                mapOf(
+                    "table" to config.table,
+                    "filter" to config.filter,
+                    "onlyEvents" to config.onlyEvents.map { it.simpleName }
+                )
+            },
+            "tableSubscriptions" to tableSubscriptions.mapValues { it.value.keys.toList() },
+            "lastUpdateTime" to System.currentTimeMillis()
+        )
+    }
+    
+    /**
      * Sync connection state with SupabaseConfig
      */
     fun syncConnectionState() {
         val configConnected = supabaseConfig.isRealtimeConnected()
         if (configConnected != isConnected) {
-            Log.d("SupabaseRepo", "Syncing connection state: config=$configConnected, repo=$isConnected")
+            Log.d("SupabaseRealTimeRepository", "Syncing connection state: config=$configConnected, repo=$isConnected")
             isConnected = configConnected
             _isOnline.value = configConnected
         }
@@ -611,11 +748,57 @@ class SupabaseRealTimeRepository @Inject constructor(
     }
     
     /**
+     * Get JWT token status for debugging
+     */
+    suspend fun getJwtTokenStatus(): Map<String, Any> {
+        return try {
+            val session = supabaseConfig.auth.currentSessionOrNull()
+            if (session == null) {
+                mapOf(
+                    "hasSession" to false,
+                    "isValid" to false,
+                    "error" to "No active session found"
+                )
+            } else {
+                val now: Instant = Clock.System.now()
+                val expiresAt: Instant? = session.expiresAt
+                val isExpired = expiresAt != null && expiresAt < now
+                val isExpiringSoon = expiresAt != null && expiresAt < now.plus(5.minutes)
+                
+                mapOf(
+                    "hasSession" to true,
+                    "isValid" to !isExpired,
+                    "isExpired" to isExpired,
+                    "isExpiringSoon" to isExpiringSoon,
+                    "expiresAt" to (expiresAt?.toString() ?: "null"),
+                    "currentTime" to now.toString(),
+                    "timeUntilExpiry" to (if (expiresAt != null) (expiresAt.toEpochMilliseconds() - now.toEpochMilliseconds()) / 1000 else 0L)
+                )
+            }
+        } catch (e: Exception) {
+            mapOf(
+                "hasSession" to false,
+                "isValid" to false,
+                "error" to (e.message ?: "Unknown error")
+            )
+        }
+    }
+    
+    /**
      * Force immediate reconnection for instant updates (unified channel approach)
      */
     suspend fun forceReconnectForInstantUpdates() {
-        Log.d("SupabaseRepo", "🔄 Forcing reconnection for instant real-time updates...")
+        Log.d("SupabaseRealTimeRepository", "🔄 Forcing reconnection for instant real-time updates...")
         try {
+            // Check JWT token validity first
+            if (!ensureValidSession()) {
+                Log.w("SupabaseRealTimeRepository", "❌ JWT token invalid, cannot force reconnect")
+                isConnected = false
+                _isOnline.value = false
+                logMetricsToFile("Force reconnect failed: JWT token invalid")
+                return
+            }
+            
             // Cleanup unified channel first
             cleanupUnifiedChannel()
             
@@ -629,10 +812,10 @@ class SupabaseRealTimeRepository @Inject constructor(
             // Resubscribe all channels for instant updates
             resubscribeAllChannels()
             
-            Log.d("SupabaseRepo", "✅ Reconnected successfully - real-time updates active")
+            Log.d("SupabaseRealTimeRepository", "✅ Reconnected successfully - real-time updates active")
             logMetricsToFile("Force reconnect successful")
         } catch (e: Exception) {
-            Log.e("SupabaseRepo", "❌ Failed to force reconnect: ${e.message}")
+            Log.e("SupabaseRealTimeRepository", "❌ Failed to force reconnect: ${e.message}")
             isConnected = false
             _isOnline.value = false
             logMetricsToFile("Force reconnect failed: ${e.message}")
@@ -648,15 +831,16 @@ class SupabaseRealTimeRepository @Inject constructor(
                 delay(30000) // Check every 30 seconds
                 
                 val metrics = getRealtimePerformanceMetrics()
-                Log.d("SupabaseRepo", "🔍 Health check: $metrics")
+                Log.d("SupabaseRealTimeRepository", "🔍 Health check: $metrics")
                 
                 // Log periodic metrics
                 logMetricsToFile("Periodic health check")
                 
-                // Check if connection is lost
-                if (metrics["isConnected"] == false || metrics["supabaseConfigConnected"] == false) {
-                    Log.w("SupabaseRepo", "⚠️ Connection lost detected, attempting recovery...")
-                    logMetricsToFile("Connection lost detected during health check")
+                // Check if connection is lost or JWT token is expired
+                val isTokenValid = ensureValidSession()
+                if (metrics["isConnected"] == false || metrics["supabaseConfigConnected"] == false || !isTokenValid) {
+                    Log.w("SupabaseRealTimeRepository", "⚠️ Connection lost or JWT token expired detected, attempting recovery...")
+                    logMetricsToFile("Connection lost or JWT token expired detected during health check")
                     forceReconnectForInstantUpdates()
                 }
                 
@@ -666,27 +850,27 @@ class SupabaseRealTimeRepository @Inject constructor(
                 val isConnected = metrics["isConnected"] as? Boolean ?: false
                 
                 if (channelConfigsCount > 0 && !unifiedChannelActive && isConnected) {
-                    Log.w("SupabaseRepo", "⚠️ Have subscriptions but no unified channel, resubscribing...")
+                    Log.w("SupabaseRealTimeRepository", "⚠️ Have subscriptions but no unified channel, resubscribing...")
                     logMetricsToFile("Have subscriptions but no unified channel - resubscribing")
                     resubscribeAllChannels()
                 }
                 
                 // Check if we have subscriptions but no connection
                 if (channelConfigsCount > 0 && !isConnected) {
-                    Log.w("SupabaseRepo", "⚠️ Have subscriptions but no connection, resubscribing...")
+                    Log.w("SupabaseRealTimeRepository", "⚠️ Have subscriptions but no connection, resubscribing...")
                     logMetricsToFile("Have subscriptions but no connection - resubscribing")
                     resubscribeAllChannels()
                 }
                 
                 // Check if unified channel is active but no subscriptions
                 if (unifiedChannelActive && channelConfigsCount == 0) {
-                    Log.w("SupabaseRepo", "⚠️ Unified channel active but no subscriptions, cleaning up...")
+                    Log.w("SupabaseRealTimeRepository", "⚠️ Unified channel active but no subscriptions, cleaning up...")
                     logMetricsToFile("Unified channel active but no subscriptions - cleaning up")
                     cleanupUnifiedChannel()
                 }
                 
             } catch (e: Exception) {
-                Log.e("SupabaseRepo", "Error in health monitoring: ${e.message}")
+                Log.e("SupabaseRealTimeRepository", "Error in health monitoring: ${e.message}")
             }
         }
     }
@@ -713,10 +897,10 @@ class SupabaseRealTimeRepository @Inject constructor(
     fun forceResubscribeAllChannels() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                Log.d("SupabaseRepo", "🔄 Force resubscribing all channels...")
+                Log.d("SupabaseRealTimeRepository", "🔄 Force resubscribing all channels...")
                 resubscribeAllChannels()
             } catch (e: Exception) {
-                Log.e("SupabaseRepo", "Error force resubscribing all channels: ${e.message}")
+                Log.e("SupabaseRealTimeRepository", "Error force resubscribing all channels: ${e.message}")
             }
         }
     }
@@ -759,7 +943,7 @@ class SupabaseRealTimeRepository @Inject constructor(
             val config = channelConfigs[subscriptionKey]
             
             if (config != null) {
-                Log.d("SupabaseRepo", "🔄 Resubscribing subscription: $subscriptionKey")
+                Log.d("SupabaseRealTimeRepository", "🔄 Resubscribing subscription: $subscriptionKey")
                 
                 // Remove from table subscriptions temporarily
                 tableSubscriptions[table]?.remove(subscriptionKey)
@@ -776,12 +960,12 @@ class SupabaseRealTimeRepository @Inject constructor(
                     initializeUnifiedChannel()
                 }
                 
-                Log.d("SupabaseRepo", "✅ Successfully resubscribed subscription: $subscriptionKey")
+                Log.d("SupabaseRealTimeRepository", "✅ Successfully resubscribed subscription: $subscriptionKey")
             } else {
-                Log.w("SupabaseRepo", "Subscription $subscriptionKey not found")
+                Log.w("SupabaseRealTimeRepository", "Subscription $subscriptionKey not found")
             }
         } catch (e: Exception) {
-            Log.e("SupabaseRepo", "❌ Failed to resubscribe subscription $table:$filter: ${e.message}")
+            Log.e("SupabaseRealTimeRepository", "❌ Failed to resubscribe subscription $table:$filter: ${e.message}")
         }
     }
     
@@ -790,12 +974,12 @@ class SupabaseRealTimeRepository @Inject constructor(
      */
     suspend fun testRealtimeConnection(deviceId: String) {
         try {
-            Log.d("SupabaseRepo", "🧪 Testing realtime connection for device: $deviceId")
+            Log.d("SupabaseRealTimeRepository", "🧪 Testing realtime connection for device: $deviceId")
             
             // First, ensure unified channel is running
-            Log.d("SupabaseRepo", "🔄 Ensuring unified channel is running before test...")
+            Log.d("SupabaseRealTimeRepository", "🔄 Ensuring unified channel is running before test...")
             if (unifiedChannel == null || unifiedChannelJob?.isActive != true) {
-                Log.d("SupabaseRepo", "🔄 Starting unified channel for test...")
+                Log.d("SupabaseRealTimeRepository", "🔄 Starting unified channel for test...")
                 initializeUnifiedChannel()
                 delay(2000) // Give it time to initialize
             }
@@ -807,7 +991,7 @@ class SupabaseRealTimeRepository @Inject constructor(
                 "version_name" to "1.5"
             )
             
-            Log.d("SupabaseRepo", "📤 Sending test update to apk_version table...")
+            Log.d("SupabaseRealTimeRepository", "📤 Sending test update to apk_version table...")
             // This will trigger a realtime update if the connection is working
             supabaseConfig.database.from("apk_version")
                 .update(testData) {
@@ -816,10 +1000,10 @@ class SupabaseRealTimeRepository @Inject constructor(
                     }
                 }
 
-            Log.d("SupabaseRepo", "✅ Test update sent to apk_version table for device: $deviceId")
+            Log.d("SupabaseRealTimeRepository", "✅ Test update sent to apk_version table for device: $deviceId")
             
         } catch (e: Exception) {
-            Log.e("SupabaseRepo", "❌ Failed to test realtime connection: ${e.message}")
+            Log.e("SupabaseRealTimeRepository", "❌ Failed to test realtime connection: ${e.message}")
         }
     }
     
@@ -828,7 +1012,7 @@ class SupabaseRealTimeRepository @Inject constructor(
      */
     suspend fun testRawRealtimeConnection() {
         try {
-            Log.d("SupabaseRepo", "🧪 Testing raw realtime connection - listening to ALL changes")
+            Log.d("SupabaseRealTimeRepository", "🧪 Testing raw realtime connection - listening to ALL changes")
             
             // Create a test channel to listen to ALL database changes
             val testChannel = supabaseConfig.realtime.channel("test_all_changes_${System.currentTimeMillis()}")
@@ -838,23 +1022,23 @@ class SupabaseRealTimeRepository @Inject constructor(
                 // No table filter - listen to all tables
             }
                 .onEach { action ->
-                    Log.d("SupabaseRepo", "🔥 RAW REALTIME EVENT: ${action::class.simpleName}")
-                    Log.d("SupabaseRepo", "🔥 RAW EVENT DATA: $action")
+                    Log.d("SupabaseRealTimeRepository", "🔥 RAW REALTIME EVENT: ${action::class.simpleName}")
+                    Log.d("SupabaseRealTimeRepository", "🔥 RAW EVENT DATA: $action")
                 }
                 .catch { e ->
-                    Log.e("SupabaseRepo", "🔥 RAW REALTIME ERROR: ${e.message}")
+                    Log.e("SupabaseRealTimeRepository", "🔥 RAW REALTIME ERROR: ${e.message}")
                 }
             
             // Subscribe to the test channel
             testChannel.subscribe(blockUntilSubscribed = true)
-            Log.d("SupabaseRepo", "✅ Raw realtime test channel subscribed")
+            Log.d("SupabaseRealTimeRepository", "✅ Raw realtime test channel subscribed")
             
             // Launch the flow
             CoroutineScope(Dispatchers.IO).launch {
                 try {
                     flow.collect()
                 } catch (e: Exception) {
-                    Log.e("SupabaseRepo", "🔥 Raw realtime flow error: ${e.message}")
+                    Log.e("SupabaseRealTimeRepository", "🔥 Raw realtime flow error: ${e.message}")
                 }
             }
             
@@ -864,11 +1048,117 @@ class SupabaseRealTimeRepository @Inject constructor(
             // Cleanup
             testChannel.unsubscribe()
             supabaseConfig.realtime.removeChannel(testChannel)
-            Log.d("SupabaseRepo", "✅ Raw realtime test completed")
+            Log.d("SupabaseRealTimeRepository", "✅ Raw realtime test completed")
             
         } catch (e: Exception) {
-            Log.e("SupabaseRepo", "❌ Failed to test raw realtime connection: ${e.message}")
+            Log.e("SupabaseRealTimeRepository", "❌ Failed to test raw realtime connection: ${e.message}")
         }
+    }
+    
+    /**
+     * Test device pairing/unpairing by simulating a device update
+     */
+    suspend fun testDevicePairingUpdate(deviceId: String) {
+        try {
+            Log.d("SupabaseRealTimeRepository", "🧪 Testing device pairing update for device: $deviceId")
+            
+            // Get current device data
+            val currentDevice = supabaseConfig.database
+                .from("devices")
+                .select() {
+                    filter {
+                        eq("device_id", deviceId)
+                    }
+                }
+                .decodeList<Devices>()
+                .firstOrNull()
+            
+            Log.d("SupabaseRealTimeRepository", "📊 Current device data: $currentDevice")
+            
+            if (currentDevice == null) {
+                Log.w("SupabaseRealTimeRepository", "⚠️ Device not found for deviceId: $deviceId")
+                return
+            }
+            
+            // Toggle the pair status
+            val newPairStatus = !(currentDevice.pair ?: false)
+            
+            // Update the device pair status
+            supabaseConfig.database
+                .from("devices")
+                .update(mapOf("pair" to newPairStatus)) {
+                    filter {
+                        eq("device_id", deviceId)
+                    }
+                }
+            
+            Log.d("SupabaseRealTimeRepository", "✅ Device pair status updated to: $newPairStatus")
+            Log.d("SupabaseRealTimeRepository", "🔄 This should trigger a realtime update if the connection is working")
+            
+        } catch (e: Exception) {
+            Log.e("SupabaseRealTimeRepository", "❌ Failed to test device pairing update: ${e.message}")
+        }
+    }
+    
+    /**
+     * Test JWT token refresh mechanism
+     */
+    suspend fun testJwtTokenRefresh() {
+        try {
+            Log.d("SupabaseRealTimeRepository", "🧪 Testing JWT token refresh mechanism...")
+            
+            // Get initial token status
+            val initialStatus = getJwtTokenStatus()
+            Log.d("SupabaseRealTimeRepository", "📊 Initial JWT token status: $initialStatus")
+            
+            // Test ensureValidSession
+            val isValid = ensureValidSession()
+            Log.d("SupabaseRealTimeRepository", "✅ JWT token validation result: $isValid")
+            
+            // Get final token status
+            val finalStatus = getJwtTokenStatus()
+            Log.d("SupabaseRealTimeRepository", "📊 Final JWT token status: $finalStatus")
+            
+            // Test connection with token validation
+            Log.d("SupabaseRealTimeRepository", "🔄 Testing connection with token validation...")
+            ensureConnected()
+            
+            Log.d("SupabaseRealTimeRepository", "✅ JWT token refresh test completed successfully")
+            
+        } catch (e: Exception) {
+            Log.e("SupabaseRealTimeRepository", "❌ JWT token refresh test failed: ${e.message}")
+        }
+    }
+    
+    /**
+     * Start realtime subscriptions only when user is authenticated
+     * This method should be called after successful authentication
+     */
+    suspend fun startRealtimeSubscriptionsWhenAuthenticated(
+        deviceId: String,
+        onOtpUpdate: suspend (Any?) -> Unit,
+        onDeviceUpdate: suspend (Any?) -> Unit,
+        onScheduleJsonUpdate: suspend (Any?) -> Unit,
+        onScreenCaptureUpdate: suspend (Any?) -> Unit,
+        onApkVersionUpdate: suspend (Any?) -> Unit
+    ): Flow<Map<String, Any?>> {
+        Log.d("SupabaseRealTimeRepository", "🔄 Starting realtime subscriptions for authenticated user: $deviceId")
+        
+        // First check if user is authenticated
+        if (!ensureValidSession()) {
+            Log.w("SupabaseRealTimeRepository", "❌ User not authenticated, cannot start realtime subscriptions")
+            return flowOf() // Return empty flow
+        }
+        
+        // User is authenticated, start subscriptions
+        return subscribeToAllDeviceTables(
+            deviceId = deviceId,
+            onOtpUpdate = onOtpUpdate,
+            onDeviceUpdate = onDeviceUpdate,
+            onScheduleJsonUpdate = onScheduleJsonUpdate,
+            onScreenCaptureUpdate = onScreenCaptureUpdate,
+            onApkVersionUpdate = onApkVersionUpdate
+        )
     }
 
     /**
@@ -884,24 +1174,29 @@ class SupabaseRealTimeRepository @Inject constructor(
         onApkVersionUpdate: suspend (Any?) -> Unit
     ): Flow<Map<String, Any?>> = channelFlow {
         try {
-            Log.d("SupabaseRepo", "🔄 Starting unified subscription for device: $deviceId")
+            Log.d("SupabaseRealTimeRepository", "🔄 Starting unified subscription for device: $deviceId")
+            
+            // Check JWT token validity first
+            if (!ensureValidSession()) {
+                Log.w("SupabaseRealTimeRepository", "❌ JWT token invalid, cannot start unified subscription")
+                Log.w("SupabaseRealTimeRepository", "💡 This is expected if user is not authenticated yet. Subscription will be retried after authentication.")
+                // Don't throw exception, just return empty flow - this allows the app to continue
+                // The subscription will be retried after user authentication
+                return@channelFlow
+            }
+            
             // Use repository's connection management
             ensureConnected()
             
             // Wait a bit for connection to stabilize
             delay(2000)
             
-            // Verify connection is established
-            if (!isConnected) {
-                Log.w("SupabaseRepo", "⚠️ Connection not established after delay, retrying...")
+            // Verify connection is established and token is still valid
+            if (!isConnected || !ensureValidSession()) {
+                Log.w("SupabaseRealTimeRepository", "⚠️ Connection not established or token expired after delay, retrying...")
                 ensureConnected()
                 delay(1000)
             }
-
-            // Always reinitialize unified channel to ensure flows are running
-            Log.d("SupabaseRepo", "🔄 Reinitializing unified channel to ensure flows are running...")
-            cleanupUnifiedChannel()
-            initializeUnifiedChannel()
 
             // Define all table subscriptions for this device
             val deviceSubscriptions = mapOf(
@@ -943,13 +1238,13 @@ class SupabaseRealTimeRepository @Inject constructor(
                         @Suppress("UNCHECKED_CAST")
                         (config["collector"] as suspend (Any?) -> Unit)(data)
                         
-                        Log.d("SupabaseRepo", "✅ Processed unified subscription for $table")
+                        Log.d("SupabaseRealTimeRepository", "✅ Processed unified subscription for $table")
                     } catch (e: kotlinx.coroutines.CancellationException) {
-                        Log.d("SupabaseRepo", "Unified subscription $subscriptionKey collector cancelled (expected)")
+                        Log.d("SupabaseRealTimeRepository", "Unified subscription $subscriptionKey collector cancelled (expected)")
                         throw e
                     } catch (e: Exception) {
                         e.printStackTrace()
-                        Log.e("SupabaseRepo", "Error sending data from unified subscription $subscriptionKey: ${e.message}")
+                        Log.e("SupabaseRealTimeRepository", "Error sending data from unified subscription $subscriptionKey: ${e.message}")
                     }
                 }
 
@@ -968,20 +1263,25 @@ class SupabaseRealTimeRepository @Inject constructor(
                         PostgresAction.Update::class.java
                     ),
                     clazz = when (table) {
+                        "otp" -> Otp::class.java
                         "devices" -> Devices::class.java
                         "schedule_json" -> ScheduleJsonConfig::class.java
                         "apk_version" -> UpdateInfo::class.java
                         "device_screenshot" -> ScreenCaptureInfo::class.java
-                        "otp" -> Otp::class.java
                         else -> Any::class.java
                     },
                     collector = collector
                 )
 
-                Log.d("SupabaseRepo", "✅ Added unified subscription for $table with key=$subscriptionKey")
+                Log.d("SupabaseRealTimeRepository", "✅ Added unified subscription for $table with key=$subscriptionKey")
             }
 
-            Log.d("SupabaseRepo", "🎯 Unified subscription setup complete for device: $deviceId")
+            // Now initialize unified channel after all subscriptions are set up
+            Log.d("SupabaseRealTimeRepository", "🔄 Initializing unified channel with ${tableSubscriptions.size} tables...")
+            cleanupUnifiedChannel()
+            initializeUnifiedChannel()
+
+            Log.d("SupabaseRealTimeRepository", "🎯 Unified subscription setup complete for device: $deviceId")
 
             // Wait for flow to be cancelled
             awaitClose {
@@ -999,7 +1299,7 @@ class SupabaseRealTimeRepository @Inject constructor(
                         // Remove from channel configs
                         channelConfigs.remove(subscriptionKey)
                         
-                        Log.d("SupabaseRepo", "✅ Removed unified subscription $subscriptionKey")
+                        Log.d("SupabaseRealTimeRepository", "✅ Removed unified subscription $subscriptionKey")
                     }
                     
                     // If no more subscriptions, cleanup unified channel
@@ -1009,15 +1309,15 @@ class SupabaseRealTimeRepository @Inject constructor(
                         }
                     }
                 } catch (e: Exception) {
-                    Log.e("SupabaseRepo", "Error during unified subscription cleanup: ${e.message}")
+                    Log.e("SupabaseRealTimeRepository", "Error during unified subscription cleanup: ${e.message}")
                 }
             }
 
         } catch (e: kotlinx.coroutines.CancellationException) {
-            Log.d("SupabaseRepo", "Unified subscription cancelled (expected)")
+            Log.d("SupabaseRealTimeRepository", "Unified subscription cancelled (expected)")
             throw e
         } catch (e: Exception) {
-            Log.e("SupabaseRepo", "Error in unified subscription: ${e.message}", e)
+            Log.e("SupabaseRealTimeRepository", "Error in unified subscription: ${e.message}", e)
             throw e
         }
     }

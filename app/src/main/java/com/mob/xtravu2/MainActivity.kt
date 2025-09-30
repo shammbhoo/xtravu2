@@ -124,10 +124,21 @@ class MainActivity : ComponentActivity() {
 
 
             }
-            
+
+            LaunchedEffect(uiState.value.actionSubscribeAllChannelReqId) {
+                val deviceId=viewModel.getDeviceId(this@MainActivity)
+                println("subcribeAllChannels:::::$deviceId")
+                viewModel.subcribeAllChannels(this@MainActivity,deviceId)
+            }
+
+            // Automatically cleanup when Composable leaves composition
+            DisposableEffect(Unit) {
+                onDispose {
+                    viewModel.unsubscribeChannelId()
+                }
+            }
 
 
-            
             // Handle update info changes from ViewModel
             LaunchedEffect(updateInfo) {
                 if (updateInfo != null) {

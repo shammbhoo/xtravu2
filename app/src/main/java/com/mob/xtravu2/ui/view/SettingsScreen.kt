@@ -725,18 +725,8 @@ fun SettingsScreen(viewModel: AppViewModel) {
         }
     }
 
-    // Subscribe to device changes only once when the screen is displayed
-    LaunchedEffect(deviceId) {
-        if (deviceId.isNotEmpty() && !state.isAuthenticated) {
-            viewModel.subscribeToAllDeviceTables(context, deviceId)
-        }
-    }
-    // Automatically cleanup when Composable leaves composition
-  DisposableEffect(Unit) {
-        onDispose {
-            viewModel.unsubscribeChannelId()
-        }
-    }
+
+
     // Handle QR format toggle
     val handleToggleQRFormat = {
         useSimpleQRFormat = !useSimpleQRFormat

@@ -349,15 +349,6 @@ fun PlaylistModeScreen(viewModel: AppViewModel) {
     val deviceId = viewModel.getDeviceId(context)
     Log.d("PlaylistModeScreen", "Device ID: $deviceId")
 
-    LaunchedEffect(state.isAuthenticated,state.actionSubscribeAllChannelReqId) {
-        if (state.isAuthenticated){
-            val deviceId=viewModel.getDeviceId(context)
-            println("subcribeAllChannels:::::$deviceId")
-            viewModel.subcribeAllChannels(context,deviceId)
-        }
-
-    }
-
     // Debug: Log download state changes
     LaunchedEffect(state.isDownloading, state.downloadCompleted, state.downloadProgress) {
               Log.d("PlaylistModeScreen", "Download state changed - isDownloading: " +

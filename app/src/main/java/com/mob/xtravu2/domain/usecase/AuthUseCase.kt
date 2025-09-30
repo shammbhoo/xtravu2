@@ -65,7 +65,13 @@ class AuthUseCase @Inject constructor(
     }
 
 
+    suspend fun subscribeToDeviceChanges(deviceId: String): Flow<Otp>{
+        return supabaseRepository.subscribeToDeviceChanges(deviceId)
+    }
 
+    suspend fun stopDeviceSubscription() {
+        supabaseRepository.stopDeviceChangesSubscription()
+    }
 
     suspend fun getScheduleJsonTable(deviceId: String): Result<ScheduleJsonConfig?>{
         return supabaseRepository.getScheduleJsonTable(deviceId)
