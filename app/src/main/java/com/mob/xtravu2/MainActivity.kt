@@ -109,29 +109,27 @@ class MainActivity : ComponentActivity() {
 
 
 
-            LaunchedEffect(uiState.value.actionSubscribeAllChannelReqId) {
-                val deviceId=viewModel.getDeviceId(this@MainActivity)
-                println("subscribeAllChannels:::::$deviceId")
-                viewModel.subcribeAllChannels(this@MainActivity,deviceId)
-            }
-
-            // Subscribe to device changes only once when the screen is displayed
-            LaunchedEffect(key1= Unit) {
+            // Subscribe to all channels once when app starts
+            // This will persist across all screens, even when unpaired (isAuthenticated = false)
+            LaunchedEffect(key1 = Unit) {
                 // Initialize network monitoring first
                 viewModel.initializeNetworkMonitor(this@MainActivity)
-                // Start login process after a short delay to ensure network monitor is ready
+                
+                // Wait for network monitor to be ready
                 delay(500)
 
                 Log.d("MainActivity", "Internet connection available, retrying login222")
                 viewModel.startToLoginAgain(this@MainActivity)
 
+                // Subscribe to all channels (works even when unpaired)
+                delay(1000) // Wait for network to stabilize
+                val deviceId = viewModel.getDeviceId(this@MainActivity)
+                Log.d("MainActivity", "subscribeAllChannels for deviceId: $deviceId")
+                viewModel.subcribeAllChannels(this@MainActivity, deviceId)
 
-
-                delay(2000)
+                delay(1000)
                 Log.d("MainActivity", "Getting the APK version changes...")
                 viewModel.getApkUpdateVersionData()
-
-
             }
 
 

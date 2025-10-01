@@ -156,36 +156,8 @@ class AppViewModel @Inject constructor(
         Log.d("AppViewModel", "NetworkMonitor stopped")
     }
     
-    /**
-     * Manually trigger real-time metrics logging (for debugging)
-     */
-    fun logRealtimeMetricsNow(reason: String = "Manual trigger from AppViewModel") {
-        supabaseRealTimeRepository.logMetricsNow(reason)
-        Log.d("AppViewModel", "Real-time metrics logged manually: $reason")
-    }
-    
-    /**
-     * Get real-time metrics summary
-     */
-    fun getRealtimeMetricsSummary(): String {
-        return supabaseRealTimeRepository.getMetricsSummary()
-    }
-    
-    /**
-     * Get list of available metrics files
-     */
-    fun getAvailableMetricsFiles(): List<String> {
-        return supabaseRealTimeRepository.getAvailableMetricsFiles()
-    }
-    
-    /**
-     * Clear all real-time metrics files (for testing/debugging)
-     */
-    fun clearAllRealtimeMetrics() {
-        supabaseRealTimeRepository.clearAllMetrics()
-        Log.d("AppViewModel", "All real-time metrics files cleared")
-    }
-    
+
+
     /**
      * Test realtime connection manually
      */
@@ -256,89 +228,9 @@ class AppViewModel @Inject constructor(
     }
     
 
+
     
-    /**
-     * Test real-time metrics logging system (for debugging)
-     */
-    fun testRealtimeMetrics(context: Context) {
-        viewModelScope.launch {
-            try {
-                Log.d("AppViewModel", "🧪 Testing real-time metrics logging system...")
-                
-                // Initialize metrics logger if not already done
-                supabaseRealTimeRepository.initializeMetricsLogger(context)
-                
-                // Test basic metrics logging
-                logRealtimeMetricsNow("Test: Manual metrics logging from AppViewModel")
-                
-                // Test multiple logs
-                for (i in 1..3) {
-                    logRealtimeMetricsNow("Test: Multiple metrics logging - iteration $i")
-                    kotlinx.coroutines.delay(100) // Small delay between logs
-                }
-                
-                // Get test report
-                val summary = getRealtimeMetricsSummary()
-                val files = getAvailableMetricsFiles()
-                
-                Log.d("AppViewModel", "✅ Metrics test completed successfully")
-                Log.d("AppViewModel", "Summary: $summary")
-                Log.d("AppViewModel", "Available files: ${files.size}")
-                files.forEach { file ->
-                    Log.d("AppViewModel", "  - $file")
-                }
-                
-            } catch (e: Exception) {
-                Log.e("AppViewModel", "❌ Real-time metrics test failed: ${e.message}", e)
-            }
-        }
-    }
-    
-    /**
-     * Check and display all available metrics files (for debugging)
-     */
-    fun checkMetricsFiles(context: Context) {
-        viewModelScope.launch {
-            try {
-                Log.d("AppViewModel", "📁 Checking metrics files...")
-                
-                // Initialize metrics logger if not already done
-                supabaseRealTimeRepository.initializeMetricsLogger(context)
-                
-                // Get metrics logger instance
-                val logger = supabaseRealTimeRepository.getMetricsLogger()
-                if (logger != null) {
-                    val metricsPath = logger.getMetricsDirectoryPath()
-                    Log.d("AppViewModel", "📂 Metrics directory: $metricsPath")
-                    
-                    // Get available files
-                    val files = getAvailableMetricsFiles()
-                    Log.d("AppViewModel", "📄 Found ${files.size} metrics files:")
-                    
-                    if (files.isNotEmpty()) {
-                        files.forEachIndexed { index, file ->
-                            Log.d("AppViewModel", "  ${index + 1}. $file")
-                        }
-                        
-                        // Get summary
-                        val summary = getRealtimeMetricsSummary()
-                        Log.d("AppViewModel", "📊 Metrics Summary:")
-                        Log.d("AppViewModel", summary)
-                        
-                    } else {
-                        Log.w("AppViewModel", "⚠️ No metrics files found. Make sure the app is running and real-time connections are active.")
-                    }
-                    
-                } else {
-                    Log.e("AppViewModel", "❌ Metrics logger not initialized")
-                }
-                
-            } catch (e: Exception) {
-                Log.e("AppViewModel", "❌ Failed to check metrics files: ${e.message}", e)
-            }
-        }
-    }
-    
+
 
     
     /**
@@ -350,52 +242,14 @@ class AppViewModel @Inject constructor(
                 try {
                     Log.d("AppViewModel", "🔄 Retrying network operations after connectivity restored")
 
-                    // Small delay to ensure connectivity is stable
-                    delay(1000)
 
-                    // Retry login first and wait for completion
-                    Log.d("AppViewModel", "🔄 Retrying login...")
-                    startToLoginAgain(context)
 
-                    // Wait for login to complete
-                    delay(2000)
-
-                    // Check if login was successful
-                    if (!authUseCase.ensureValidSession()) {
-                        Log.w("AppViewModel", "⚠️ Login failed, skipping subscription retry")
-                        return@launch
-                    }
 
                     // Get device ID for other operations
                     val deviceId = getDeviceId(context)
                     Log.d("AppViewModel", "🔄 Device ID for retry: $deviceId")
 
                     if (deviceId.isNotEmpty()) {
-
-                        // Force reconnect realtime websocket (network loss = websocket dead)
-                        Log.d("AppViewModel", "🔄 Force reconnecting realtime websocket after network restore...")
-                        try {
-                            supabaseRealTimeRepository.forceReconnectForInstantUpdates()
-                            Log.d("AppViewModel", "✅ Realtime websocket reconnected successfully")
-                        } catch (e: Exception) {
-                            Log.e("AppViewModel", "❌ Failed to reconnect realtime: ${e.message}")
-                        }
-                        
-                        // Small delay for reconnection to stabilize
-                        delay(1000)
-
-                        // Retry playlist operations and fetch latest data
-                        Log.d("AppViewModel", "🔄 Fetching latest data after network restore...")
-                        getDeviceDataByDeviceId(context, deviceId)
-                        getScheduleJsonPlaylist(context, deviceId)
-                        getScreenCapturedData(context)
-
-                        // Small delay before starting subscriptions
-                        delay(1000)
-                        _uiState.update { it.copy(
-                            actionSubscribeAllChannelReqId = System.currentTimeMillis()
-                        ) }
-
                         // Start periodic login check
                         Log.d("AppViewModel", "🔄 Starting periodic login check...")
                         startPeriodicLoginSessionCheck(context)
@@ -704,7 +558,38 @@ fun uploadScreenShotFileBitmap( organizationId: String,
             e.printStackTrace()
         }
     }
-}
+}  fun getOtpData(context:Context,deviceId: String){
+        viewModelScope.launch {
+            try {
+                if (!isInternetConnected()) {
+                    Log.w("AppViewModel", "Otp internet connection available, skipping login attempt")
+                    _uiState.update { it.copy(error = "Otp No internet connection. Please check your network and try again.") }
+                    return@launch
+                }
+
+                val result = authUseCase.getOtpData(deviceId)
+
+                result.fold(
+                    onSuccess = { updatedDevice ->
+                        Log.d("AppViewModel", "📡 Retry Received Otp update: $updatedDevice")
+                        if (updatedDevice != null) {
+                          handleOtpUpdate(context,updatedDevice)
+
+                        } else {
+                            Log.w("AppViewModel", "Otp data is null ")
+                        }
+                    },
+                    onFailure = { exception ->
+                        Log.e("AppViewModel", "Failed to get Otp data: ${exception.message}", exception)
+                        println("Error getting Otp data: ${exception.message}")
+                    }
+                )
+            } catch (e: Exception) {
+                Log.e("AppViewModel", "Exception in Otp: ${e.message}", e)
+                e.printStackTrace()
+            }
+        }
+    }
 
     fun getAlreadyPairedOtpData(context:Context,deviceId: String){
         viewModelScope.launch {
@@ -815,7 +700,7 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                             it.copy(
                                 deviceOtp = otp.toString(), 
                                 isGeneratingOtp = false,
-                                qrCodeBitmap = qrCodeBitmap
+                                qrCodeBitmap = qrCodeBitmap,
                             )
                         }
                     } else {
@@ -872,17 +757,15 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                     )
                 }
 
-                // Ensure JWT token is valid before starting subscription
-                if (!authUseCase.ensureValidSession()) {
-                    Log.w("AppViewModel", "❌ JWT token invalid, cannot start unified subscription")
-                    _uiState.update { it.copy(
-                        isAllTableSubscriptionActive = false,
-                        error = "Authentication token invalid. Please sign in again."
-                    ) }
-                    return@launch
+                // Check JWT token validity (but allow subscription even if invalid for unpaired devices)
+                val hasValidToken = authUseCase.ensureValidSession()
+                if (hasValidToken) {
+                    Log.d("AppViewModel", "✅ JWT token valid, starting unified subscription...")
+                } else {
+                    Log.w("AppViewModel", "⚠️ JWT token invalid, but proceeding with subscription for unpaired device")
+                    // Note: Supabase will use anon key for public tables when JWT is missing
+                    // This allows unpaired devices to receive OTP updates and device status changes
                 }
-                
-                Log.d("AppViewModel", "✅ JWT token valid, starting unified subscription...")
                 
                 // Use the unified subscription method from repository
                 supabaseRealTimeRepository.subscribeToAllDeviceTables(
@@ -1019,8 +902,16 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                         isAuthenticated = false,
                         ) }
                 }
-            } else {
-              unpairedDevice(context)
+            }
+            else {
+                println("📧 Device Paired: '${updatedDevice.is_pair}'")
+                println("📧 Device email: '${updatedDevice.device_email}'")
+                println("🔑 Device password: '${updatedDevice.device_password}'")
+                println("📏 Email length: ${updatedDevice.device_email?.length}")
+                println("📏 Password length: ${updatedDevice.device_password?.length}")
+                println("❓ Email is blank: ${updatedDevice.device_email.isNullOrBlank()}")
+                println("❓ Password is blank: ${updatedDevice.device_password.isNullOrBlank()}")
+             // unpairedDevice(context)
             }
         } catch (e: Exception) {
             Log.e("AppViewModel", "Error handling OTP update: ${e.message}", e)
@@ -1428,7 +1319,7 @@ fun uploadScreenShotFileBitmap( organizationId: String,
 
                     result.fold(
                         onSuccess = { scheduleJsonConfig  ->
-                            println("scheduleJsonConfig::$scheduleJsonConfig")
+                            println("Retry scheduleJsonConfig::$scheduleJsonConfig")
                             if (scheduleJsonConfig?.schedule_json!=null) {
                                 scheduleJsonPlaylistParsing(context, scheduleJsonConfig)
                             }
@@ -1560,7 +1451,7 @@ fun uploadScreenShotFileBitmap( organizationId: String,
 
                 result.fold(
                     onSuccess = { screenCapturedInfo ->
-                        Log.d("AppViewModel", "📡 Received ScreenCapture update: $screenCapturedInfo")
+                        Log.d("AppViewModel", "📡 Retry Received ScreenCapture update: $screenCapturedInfo")
                         if (screenCapturedInfo != null) {
                             handleScreenCaptureUpdate(screenCapturedInfo)
                         } else {
@@ -1628,7 +1519,7 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                     onSuccess = { updatedDevice ->
 
                         if (updatedDevice != null) {
-                            Log.d("AppViewModel", "getDeviceDataByDeviceId data received: $updatedDevice")
+                            Log.d("AppViewModel", "Retry getDeviceDataByDeviceId data received: $updatedDevice")
                             parseUpdateDeviceIngfo(context,updatedDevice)
                         } else {
                             Log.w("AppViewModel", "getDeviceDataByDeviceId data is null for ID: $deviceId")
@@ -1892,6 +1783,7 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                     sharedPreferencesManager?.clearAllData(context)
                     _uiState.update {
                         it.copy(screen = Screen.OnBoarding,
+                            actionSubscribeAllChannelReqId = System.currentTimeMillis(),
                             isAuthenticated = false)
                     }
                 }
@@ -2019,6 +1911,7 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                     getDeviceDataByDeviceId(context, deviceId)
                     getScheduleJsonPlaylist(context, deviceId)
                     getScreenCapturedData(context)
+                    getOtpData(context,deviceId)
                     Log.d("AppViewModel", "✅ Catch-up data fetch completed")
                 }
 
