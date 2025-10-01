@@ -106,13 +106,22 @@ class MainActivity : ComponentActivity() {
             
             // Get update info from ViewModel
             val updateInfo = uiState.value.updateInfo
-            
+
+
+
+            LaunchedEffect(uiState.value.actionSubscribeAllChannelReqId) {
+                val deviceId=viewModel.getDeviceId(this@MainActivity)
+                println("subscribeAllChannels:::::$deviceId")
+                viewModel.subcribeAllChannels(this@MainActivity,deviceId)
+            }
+
             // Subscribe to device changes only once when the screen is displayed
             LaunchedEffect(key1= Unit) {
                 // Initialize network monitoring first
                 viewModel.initializeNetworkMonitor(this@MainActivity)
                 // Start login process after a short delay to ensure network monitor is ready
                 delay(500)
+
                 Log.d("MainActivity", "Internet connection available, retrying login222")
                 viewModel.startToLoginAgain(this@MainActivity)
 
@@ -125,11 +134,7 @@ class MainActivity : ComponentActivity() {
 
             }
 
-            LaunchedEffect(uiState.value.actionSubscribeAllChannelReqId) {
-                val deviceId=viewModel.getDeviceId(this@MainActivity)
-                println("subcribeAllChannels:::::$deviceId")
-                viewModel.subcribeAllChannels(this@MainActivity,deviceId)
-            }
+
 
             // Automatically cleanup when Composable leaves composition
             DisposableEffect(Unit) {

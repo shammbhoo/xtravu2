@@ -38,8 +38,16 @@ class SupabaseRealTimeRepository @Inject constructor(
     val isOnline: StateFlow<Boolean> = _isOnline
 
     private var retryJob: Job? = null
+    private var healthMonitorJob: Job? = null // Track health monitoring job
+    private var isReconnecting = false // Prevent multiple simultaneous reconnection attempts
+    private var isConnecting = false // Prevent multiple concurrent connection attempts
+    private val reconnectLock = Any() // Lock for reconnection synchronization
+    private val connectionLock = Any() // Lock for connection synchronization
     private var metricsLogger: RealtimeMetricsLogger? = null
     private var lastMetricsState: Map<String, Any>? = null
+    
+    // Callback for handling missed updates during disconnection
+    private var onReconnectedCallback: (suspend () -> Unit)? = null
 
     /**
      * Channel configuration holder
@@ -58,6 +66,15 @@ class SupabaseRealTimeRepository @Inject constructor(
     fun initializeMetricsLogger(context: Context) {
         metricsLogger = RealtimeMetricsLogger(context)
         Log.d("SupabaseRealTimeRepository", "Metrics logger initialized")
+    }
+    
+    /**
+     * Register callback to fetch latest data after reconnection
+     * This ensures you don't miss updates that happened while disconnected
+     */
+    fun setOnReconnectedCallback(callback: suspend () -> Unit) {
+        onReconnectedCallback = callback
+        Log.d("SupabaseRealTimeRepository", "✅ Reconnection callback registered for catch-up mechanism")
     }
     
     /**
@@ -94,41 +111,7 @@ class SupabaseRealTimeRepository @Inject constructor(
             false
         }
     }
-    
-    /**
-     * Check if JWT token is expired or will expire soon
-     */
-    private suspend fun isTokenExpiredOrExpiringSoon(bufferMinutes: Int = 5): Boolean {
-        return try {
-            val session = supabaseConfig.auth.currentSessionOrNull()
-            if (session == null) {
-                Log.w("SupabaseRealTimeRepository", "No active session found")
-                return true
-            }
 
-            val now: Instant = Clock.System.now()
-            val expiresAt: Instant? = session.expiresAt
-
-            if (expiresAt == null) {
-                Log.w("SupabaseRealTimeRepository", "No expiration time found in session")
-                return true
-            }
-
-            // Check if token is expired or will expire within buffer time
-            val bufferTime = bufferMinutes.minutes
-            val isExpiredOrExpiringSoon = expiresAt < now.plus(bufferTime)
-            
-            if (isExpiredOrExpiringSoon) {
-                Log.w("SupabaseRealTimeRepository", "JWT token expired or expiring soon (expires: $expiresAt, now: $now)")
-            }
-            
-            isExpiredOrExpiringSoon
-        } catch (e: Exception) {
-            Log.e("SupabaseRealTimeRepository", "Error checking token expiry: ${e.message}")
-            true // Assume expired on error
-        }
-    }
-    
     /**
      * Log current metrics to file
      */
@@ -151,131 +134,173 @@ class SupabaseRealTimeRepository @Inject constructor(
     }
 
     /**
-     * Ensure the Realtime connection is established with validation
+     * Ensure the Realtime connection is established
+     * "Sticky" connection - trusts existing connection until it actually fails
+     * No proactive disconnections, no token expiry checks in fast path
+     * Synchronized to prevent multiple concurrent connection attempts
+     * JWT validation is reactive (checked only when connection fails)
      */
     suspend fun ensureConnected() {
-        // Sync connection state first
-        syncConnectionState()
-        
-        // Check JWT token validity first
-        if (!ensureValidSession()) {
-            Log.w("SupabaseRealTimeRepository", "❌ JWT token invalid or expired, cannot establish connection")
-            isConnected = false
-            _isOnline.value = false
-            throw Exception("JWT token invalid or expired")
-        }
-        
-        if (isConnected) {
-            // Validate connection is still alive and token is still valid
-            if (validateConnection() && !isTokenExpiredOrExpiringSoon()) {
-                Log.d("SupabaseRealTimeRepository", "Realtime connection validated and active")
-                return
+        // Prevent multiple concurrent connection attempts
+        val shouldSkip = synchronized(connectionLock) {
+            if (isConnecting) {
+                true // Skip - already connecting
+            } else if (isConnected && supabaseConfig.isRealtimeConnected()) {
+                false // Need to check token outside synchronized block
             } else {
-                Log.w("SupabaseRealTimeRepository", "Connection state was false or token expired, reconnecting...")
-                isConnected = false
-                _isOnline.value = false
+                isConnecting = true
+                false // Proceed with connection
             }
         }
-
+        
+        if (shouldSkip) {
+            Log.d("SupabaseRealTimeRepository", "⏭️ Connection attempt already in progress, skipping")
+            return
+        }
+        
+        // Check if connection is already active (trust it until it actually fails)
+        if (isConnected && supabaseConfig.isRealtimeConnected()) {
+            synchronized(connectionLock) {
+                isConnecting = false
+            }
+            Log.d("SupabaseRealTimeRepository", "✅ Realtime connection already active")
+            return
+        }
+        
         try {
+            // Sync connection state first
+            syncConnectionState()
+            
+            // If synced state shows we're connected, trust it
+            if (isConnected && supabaseConfig.isRealtimeConnected()) {
+                Log.d("SupabaseRealTimeRepository", "✅ Realtime connection active after sync")
+                return
+            }
+
             Log.d("SupabaseRealTimeRepository", "🔄 Establishing realtime connection...")
             
-            // Ensure token is still valid before connecting
-            if (!ensureValidSession()) {
-                throw Exception("JWT token invalid or expired")
-            }
-            
-            // Use SupabaseConfig's connection management
+            // Let Supabase validate JWT - it will reject invalid tokens automatically
+            // This is faster and lets Supabase handle authentication
             supabaseConfig.ensureRealtimeConnection()
             
             // Wait for connection to stabilize
             delay(1000)
             
-            // Validate connection after establishment
-            if (validateConnection()) {
+            // Simple validation without creating test channels
+            if (supabaseConfig.isRealtimeConnected()) {
                 isConnected = true
                 _isOnline.value = true
-                Log.d("SupabaseRealTimeRepository", "✅ Realtime connected and validated")
-                resubscribeAllChannels()
-                logMetricsToFile("Connection established and validated")
+                Log.d("SupabaseRealTimeRepository", "✅ Realtime connected successfully")
+                
+                // Only resubscribe if we have configs but no unified channel
+                if (channelConfigs.isNotEmpty() && unifiedChannel == null) {
+                    resubscribeAllChannels()
+                }
+                
+                logMetricsToFile("Connection established")
             } else {
-                throw Exception("Connection validation failed after establishment")
+                throw Exception("Connection not established")
             }
         } catch (e: Exception) {
             isConnected = false
             _isOnline.value = false
-            Log.w("SupabaseRealTimeRepository", "❌ Realtime connect failed: ${e.message}")
-            logMetricsToFile("Connection failed: ${e.message}")
+            
+            // Reactive JWT check - only when connection fails
+            val tokenValid = ensureValidSession()
+            if (!tokenValid) {
+                Log.w("SupabaseRealTimeRepository", "❌ Connection failed due to invalid JWT token")
+                logMetricsToFile("Connection failed: Invalid JWT token")
+            } else {
+                Log.w("SupabaseRealTimeRepository", "❌ Connection failed: ${e.message}")
+                logMetricsToFile("Connection failed: ${e.message}")
+            }
+            
             scheduleReconnect()
             throw e
+        } finally {
+            // Always reset the connecting flag
+            synchronized(connectionLock) {
+                isConnecting = false
+            }
         }
     }
     
-    /**
-     * Validate that the connection is actually working
-     */
-    private suspend fun validateConnection(): Boolean {
-        return try {
-            // First check JWT token validity
-            if (!ensureValidSession()) {
-                Log.w("SupabaseRealTimeRepository", "❌ JWT token invalid during connection validation")
-                return false
-            }
-            
-            // Test with a simple ping
-            val testChannel = supabaseConfig.realtime.channel("validation_${System.currentTimeMillis()}")
-            testChannel.subscribe(blockUntilSubscribed = true)
-            testChannel.unsubscribe()
-            supabaseConfig.realtime.removeChannel(testChannel)
-            Log.d("SupabaseRealTimeRepository", "✅ Connection validation successful")
-            true
-        } catch (e: Exception) {
-            Log.w("SupabaseRealTimeRepository", "❌ Connection validation failed: ${e.message}")
-            false
-        }
-    }
 
     private fun scheduleReconnect() {
-        retryJob?.cancel()
-        retryJob = CoroutineScope(Dispatchers.IO).launch {
-            var retryCount = 0
-            val maxRetries = 5
-            val baseDelay = 2000L // Start with 2 seconds
+        // Prevent multiple concurrent reconnection attempts
+        synchronized(reconnectLock) {
+            if (isReconnecting) {
+                Log.d("SupabaseRealTimeRepository", "⏭️ Reconnection already in progress, skipping duplicate attempt")
+                return
+            }
             
-            while (!isConnected && retryCount < maxRetries) {
-                try {
-                    delay(baseDelay * (1 shl retryCount)) // Exponential backoff: 2s, 4s, 8s, 16s, 32s
-                    retryCount++
-                    
-                    Log.d("SupabaseRealTimeRepository", "Reconnection attempt $retryCount/$maxRetries")
-                    
-                    // Check JWT token validity before reconnecting
-                    if (!ensureValidSession()) {
-                        Log.w("SupabaseRealTimeRepository", "JWT token invalid during reconnection attempt $retryCount")
+            // Cancel any existing retry job before starting a new one
+            retryJob?.cancel()
+            isReconnecting = true
+        }
+        
+        retryJob = CoroutineScope(Dispatchers.IO).launch {
+            try {
+                var retryCount = 0
+                val maxRetries = 5
+                val baseDelay = 2000L // Start with 2 seconds
+                
+                while (!isConnected && retryCount < maxRetries) {
+                    try {
+                        delay(baseDelay * (1 shl retryCount)) // Exponential backoff: 2s, 4s, 8s, 16s, 32s
+                        retryCount++
+                        
+                        Log.d("SupabaseRealTimeRepository", "Reconnection attempt $retryCount/$maxRetries")
+                        
+                        // Check JWT token validity before reconnecting
+                        if (!ensureValidSession()) {
+                            Log.w("SupabaseRealTimeRepository", "JWT token invalid during reconnection attempt $retryCount")
+                            _isOnline.value = false
+                            if (retryCount >= maxRetries) {
+                                Log.e("SupabaseRealTimeRepository", "Max reconnection attempts reached due to invalid JWT token")
+                                break
+                            }
+                            continue
+                        }
+                        
+                        // Use SupabaseConfig's connection management
+                        supabaseConfig.ensureRealtimeConnection()
+                        isConnected = true
+                        _isOnline.value = true
+                        Log.d("SupabaseRealTimeRepository", "Realtime reconnected on attempt $retryCount")
+                        resubscribeAllChannels()
+                        
+                        // Trigger catch-up mechanism to fetch any missed updates
+                        onReconnectedCallback?.let { callback ->
+                            Log.d("SupabaseRealTimeRepository", "🔄 Triggering catch-up mechanism to fetch missed updates...")
+                            try {
+                                callback()
+                                Log.d("SupabaseRealTimeRepository", "✅ Catch-up completed - all data refreshed")
+                            } catch (e: Exception) {
+                                Log.e("SupabaseRealTimeRepository", "❌ Error during catch-up: ${e.message}")
+                            }
+                        }
+                        
+                        break
+                    } catch (e: CancellationException) {
+                        Log.d("SupabaseRealTimeRepository", "Reconnection cancelled (expected)")
+                        throw e // Re-throw to properly handle cancellation
+                    } catch (e: Exception) {
                         _isOnline.value = false
+                        Log.w("SupabaseRealTimeRepository", "Retry $retryCount failed: ${e.message}")
+                        
                         if (retryCount >= maxRetries) {
-                            Log.e("SupabaseRealTimeRepository", "Max reconnection attempts reached due to invalid JWT token")
+                            Log.e("SupabaseRealTimeRepository", "Max reconnection attempts reached, giving up")
                             break
                         }
-                        continue
-                    }
-                    
-                    // Use SupabaseConfig's connection management
-                    supabaseConfig.ensureRealtimeConnection()
-                    isConnected = true
-                    _isOnline.value = true
-                    Log.d("SupabaseRealTimeRepository", "Realtime reconnected on attempt $retryCount")
-                    resubscribeAllChannels()
-                    break
-                } catch (e: Exception) {
-                    _isOnline.value = false
-                    Log.w("SupabaseRealTimeRepository", "Retry $retryCount failed: ${e.message}")
-                    
-                    if (retryCount >= maxRetries) {
-                        Log.e("SupabaseRealTimeRepository", "Max reconnection attempts reached, giving up")
-                        break
                     }
                 }
+            } finally {
+                // Always reset the reconnecting flag when done
+                synchronized(reconnectLock) {
+                    isReconnecting = false
+                }
+                Log.d("SupabaseRealTimeRepository", "Reconnection attempt completed")
             }
         }
     }
@@ -510,21 +535,46 @@ class SupabaseRealTimeRepository @Inject constructor(
                 }
             }
 
-            // Merge all flows into a single flow and collect it
+            // Subscribe the unified channel FIRST (before flow collection)
+            unifiedChannel!!.subscribe(blockUntilSubscribed = true)
+            Log.d("SupabaseRealTimeRepository", "✅ Unified channel subscribed")
+            
+            // Then start flow collection with robust error handling
             if (flows.isNotEmpty()) {
                 val mergedFlow = flows.merge()
                 unifiedChannelJob = CoroutineScope(Dispatchers.IO).launch {
                     Log.d("SupabaseRealTimeRepository", "🔄 Starting unified channel flow collection with ${flows.size} table flows")
-                    mergedFlow.collect()
+                    try {
+                        mergedFlow
+                            .catch { e ->
+                                Log.e("SupabaseRealTimeRepository", "❌ Flow collection error: ${e.message}")
+                                // Don't stop - log and continue
+                            }
+                            .collect { 
+                                // Flow is actively collecting
+                                Log.v("SupabaseRealTimeRepository", "Flow collection active")
+                            }
+                        Log.w("SupabaseRealTimeRepository", "⚠️ Flow collection ended unexpectedly!")
+                    } catch (e: CancellationException) {
+                        Log.d("SupabaseRealTimeRepository", "Flow collection cancelled (expected)")
+                    } catch (e: Exception) {
+                        Log.e("SupabaseRealTimeRepository", "❌ Critical flow collection error: ${e.message}")
+                        e.printStackTrace()
+                    }
+                }
+                
+                // Verify the job is running
+                delay(500)
+                if (unifiedChannelJob?.isActive != true) {
+                    Log.e("SupabaseRealTimeRepository", "❌ WARNING: Flow collection job is not active!")
+                } else {
+                    Log.d("SupabaseRealTimeRepository", "✅ Flow collection job is running")
                 }
             } else {
                 Log.w("SupabaseRealTimeRepository", "⚠️ No flows to collect for unified channel")
             }
-
-            // Subscribe the unified channel
-            unifiedChannel!!.subscribe(blockUntilSubscribed = true)
             
-            Log.d("SupabaseRealTimeRepository", "✅ Unified channel initialized and subscribed successfully for ${flows.size} tables")
+            Log.d("SupabaseRealTimeRepository", "✅ Unified channel initialized successfully for ${flows.size} tables")
             
         } catch (e: Exception) {
             Log.e("SupabaseRealTimeRepository", "❌ Failed to initialize unified channel: ${e.message}")
@@ -718,6 +768,43 @@ class SupabaseRealTimeRepository @Inject constructor(
     }
     
     /**
+     * Diagnose why realtime updates might not be working
+     */
+    fun diagnoseRealtimeIssues(): String {
+        val sb = StringBuilder()
+        sb.appendLine("🔍 Realtime Connection Diagnosis:")
+        sb.appendLine("================================")
+        sb.appendLine("Connection Status:")
+        sb.appendLine("  - isConnected: $isConnected")
+        sb.appendLine("  - SupabaseConfig connected: ${supabaseConfig.isRealtimeConnected()}")
+        sb.appendLine("  - isOnline: ${_isOnline.value}")
+        sb.appendLine()
+        sb.appendLine("Channel Status:")
+        sb.appendLine("  - Unified channel exists: ${unifiedChannel != null}")
+        sb.appendLine("  - Flow collection job active: ${unifiedChannelJob?.isActive ?: false}")
+        sb.appendLine("  - Active channels: ${activeChannels.size}")
+        sb.appendLine("  - Channel configs: ${channelConfigs.size}")
+        sb.appendLine("  - Table subscriptions: ${tableSubscriptions.values.sumOf { it.size }}")
+        sb.appendLine()
+        sb.appendLine("Subscriptions Details:")
+        tableSubscriptions.forEach { (table, subs) ->
+            sb.appendLine("  - $table: ${subs.size} subscriptions")
+            subs.keys.forEach { key ->
+                sb.appendLine("    • $key")
+            }
+        }
+        sb.appendLine()
+        sb.appendLine("💡 Potential Issues:")
+        if (!isConnected) sb.appendLine("  ⚠️ Not connected to realtime")
+        if (unifiedChannel == null) sb.appendLine("  ⚠️ Unified channel is null")
+        if (unifiedChannelJob?.isActive != true) sb.appendLine("  ⚠️ Flow collection job is NOT running!")
+        if (channelConfigs.isEmpty()) sb.appendLine("  ⚠️ No channel configs (no subscriptions)")
+        if (tableSubscriptions.isEmpty()) sb.appendLine("  ⚠️ No table subscriptions")
+        
+        return sb.toString()
+    }
+    
+    /**
      * Sync connection state with SupabaseConfig
      */
     fun syncConnectionState() {
@@ -823,50 +910,31 @@ class SupabaseRealTimeRepository @Inject constructor(
     }
     
     /**
-     * Monitor subscription health and auto-recover
+     * Monitor subscription health - PASSIVE MODE
+     * Only logs connection status, does NOT trigger automatic reconnections
+     * Let Supabase handle connection issues naturally
      */
     suspend fun monitorSubscriptionHealth() {
         while (true) {
             try {
-                delay(30000) // Check every 30 seconds
+                delay(120000) // Check every 2 minutes (very passive)
                 
                 val metrics = getRealtimePerformanceMetrics()
-                Log.d("SupabaseRealTimeRepository", "🔍 Health check: $metrics")
-                
-                // Log periodic metrics
-                logMetricsToFile("Periodic health check")
-                
-                // Check if connection is lost or JWT token is expired
-                val isTokenValid = ensureValidSession()
-                if (metrics["isConnected"] == false || metrics["supabaseConfigConnected"] == false || !isTokenValid) {
-                    Log.w("SupabaseRealTimeRepository", "⚠️ Connection lost or JWT token expired detected, attempting recovery...")
-                    logMetricsToFile("Connection lost or JWT token expired detected during health check")
-                    forceReconnectForInstantUpdates()
-                }
-                
-                // Check if we have subscriptions but no unified channel
                 val channelConfigsCount = metrics["channelConfigsCount"] as? Int ?: 0
                 val unifiedChannelActive = metrics["unifiedChannelActive"] as? Boolean ?: false
                 val isConnected = metrics["isConnected"] as? Boolean ?: false
+                val supabaseConfigConnected = metrics["supabaseConfigConnected"] as? Boolean ?: false
                 
-                if (channelConfigsCount > 0 && !unifiedChannelActive && isConnected) {
-                    Log.w("SupabaseRealTimeRepository", "⚠️ Have subscriptions but no unified channel, resubscribing...")
-                    logMetricsToFile("Have subscriptions but no unified channel - resubscribing")
-                    resubscribeAllChannels()
-                }
-                
-                // Check if we have subscriptions but no connection
-                if (channelConfigsCount > 0 && !isConnected) {
-                    Log.w("SupabaseRealTimeRepository", "⚠️ Have subscriptions but no connection, resubscribing...")
-                    logMetricsToFile("Have subscriptions but no connection - resubscribing")
-                    resubscribeAllChannels()
-                }
-                
-                // Check if unified channel is active but no subscriptions
-                if (unifiedChannelActive && channelConfigsCount == 0) {
-                    Log.w("SupabaseRealTimeRepository", "⚠️ Unified channel active but no subscriptions, cleaning up...")
-                    logMetricsToFile("Unified channel active but no subscriptions - cleaning up")
-                    cleanupUnifiedChannel()
+                // Just log status - NO automatic reconnections
+                if (channelConfigsCount > 0) {
+                    if (isConnected && unifiedChannelActive) {
+                        Log.d("SupabaseRealTimeRepository", "✅ Connection healthy: unified channel active with $channelConfigsCount subscriptions")
+                    } else {
+                        Log.w("SupabaseRealTimeRepository", "⚠️ Connection issue detected (connected: $isConnected, channel: $unifiedChannelActive, config: $supabaseConfigConnected)")
+                        Log.w("SupabaseRealTimeRepository", "💡 Not auto-reconnecting - let Supabase handle it naturally")
+                    }
+                } else {
+                    Log.d("SupabaseRealTimeRepository", "ℹ️ No subscriptions active")
                 }
                 
             } catch (e: Exception) {
@@ -876,10 +944,18 @@ class SupabaseRealTimeRepository @Inject constructor(
     }
     
     /**
-     * Start health monitoring
+     * Start health monitoring (singleton-safe)
+     * Only starts if not already running
      */
     fun startHealthMonitoring() {
-        CoroutineScope(Dispatchers.IO).launch {
+        // Only start if not already running (singleton protection)
+        if (healthMonitorJob?.isActive == true) {
+            Log.d("SupabaseRealTimeRepository", "Health monitoring already running")
+            return
+        }
+        
+        healthMonitorJob = CoroutineScope(Dispatchers.IO).launch {
+            Log.d("SupabaseRealTimeRepository", "Starting health monitoring (singleton instance)")
             monitorSubscriptionHealth()
         }
     }
@@ -1100,39 +1176,12 @@ class SupabaseRealTimeRepository @Inject constructor(
         }
     }
     
-    /**
-     * Test JWT token refresh mechanism
-     */
-    suspend fun testJwtTokenRefresh() {
-        try {
-            Log.d("SupabaseRealTimeRepository", "🧪 Testing JWT token refresh mechanism...")
-            
-            // Get initial token status
-            val initialStatus = getJwtTokenStatus()
-            Log.d("SupabaseRealTimeRepository", "📊 Initial JWT token status: $initialStatus")
-            
-            // Test ensureValidSession
-            val isValid = ensureValidSession()
-            Log.d("SupabaseRealTimeRepository", "✅ JWT token validation result: $isValid")
-            
-            // Get final token status
-            val finalStatus = getJwtTokenStatus()
-            Log.d("SupabaseRealTimeRepository", "📊 Final JWT token status: $finalStatus")
-            
-            // Test connection with token validation
-            Log.d("SupabaseRealTimeRepository", "🔄 Testing connection with token validation...")
-            ensureConnected()
-            
-            Log.d("SupabaseRealTimeRepository", "✅ JWT token refresh test completed successfully")
-            
-        } catch (e: Exception) {
-            Log.e("SupabaseRealTimeRepository", "❌ JWT token refresh test failed: ${e.message}")
-        }
-    }
+
     
     /**
-     * Start realtime subscriptions only when user is authenticated
-     * This method should be called after successful authentication
+     * Start realtime subscriptions for authenticated user
+     * Wrapper method that delegates to subscribeToAllDeviceTables
+     * Connection and authentication are handled automatically
      */
     suspend fun startRealtimeSubscriptionsWhenAuthenticated(
         deviceId: String,
@@ -1142,15 +1191,9 @@ class SupabaseRealTimeRepository @Inject constructor(
         onScreenCaptureUpdate: suspend (Any?) -> Unit,
         onApkVersionUpdate: suspend (Any?) -> Unit
     ): Flow<Map<String, Any?>> {
-        Log.d("SupabaseRealTimeRepository", "🔄 Starting realtime subscriptions for authenticated user: $deviceId")
+        Log.d("SupabaseRealTimeRepository", "🔄 Starting realtime subscriptions for device: $deviceId")
         
-        // First check if user is authenticated
-        if (!ensureValidSession()) {
-            Log.w("SupabaseRealTimeRepository", "❌ User not authenticated, cannot start realtime subscriptions")
-            return flowOf() // Return empty flow
-        }
-        
-        // User is authenticated, start subscriptions
+        // Delegate to main subscription method (handles connection and auth)
         return subscribeToAllDeviceTables(
             deviceId = deviceId,
             onOtpUpdate = onOtpUpdate,
@@ -1163,7 +1206,8 @@ class SupabaseRealTimeRepository @Inject constructor(
 
     /**
      * Unified subscription method that handles all table changes for a device
-     * This replaces individual table subscriptions with a single comprehensive subscription
+     * Automatically establishes connection and handles authentication
+     * Optimized for performance - minimal delays and checks
      */
     suspend fun subscribeToAllDeviceTables(
         deviceId: String,
@@ -1176,27 +1220,11 @@ class SupabaseRealTimeRepository @Inject constructor(
         try {
             Log.d("SupabaseRealTimeRepository", "🔄 Starting unified subscription for device: $deviceId")
             
-            // Check JWT token validity first
-            if (!ensureValidSession()) {
-                Log.w("SupabaseRealTimeRepository", "❌ JWT token invalid, cannot start unified subscription")
-                Log.w("SupabaseRealTimeRepository", "💡 This is expected if user is not authenticated yet. Subscription will be retried after authentication.")
-                // Don't throw exception, just return empty flow - this allows the app to continue
-                // The subscription will be retried after user authentication
-                return@channelFlow
-            }
-            
-            // Use repository's connection management
+            // Ensure connection is established (will handle JWT validation if needed)
             ensureConnected()
             
-            // Wait a bit for connection to stabilize
-            delay(2000)
-            
-            // Verify connection is established and token is still valid
-            if (!isConnected || !ensureValidSession()) {
-                Log.w("SupabaseRealTimeRepository", "⚠️ Connection not established or token expired after delay, retrying...")
-                ensureConnected()
-                delay(1000)
-            }
+            // Brief wait for connection to stabilize
+            delay(1000)
 
             // Define all table subscriptions for this device
             val deviceSubscriptions = mapOf(

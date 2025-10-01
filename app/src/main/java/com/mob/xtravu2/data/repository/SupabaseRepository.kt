@@ -422,6 +422,25 @@ class SupabaseRepository @Inject constructor(
             false
         }
     }
+
+    suspend fun getScreenCapturedData(deviceId: String): Result<ScreenCaptureInfo?> {
+        return try {
+            val response = supabaseConfig.database
+                .from("device_screenshot")
+                .select() {
+                    filter{
+                        eq("device_id", deviceId)
+                    }
+                }
+            val playlist = response.decodeList<ScreenCaptureInfo>()
+            Result.success(playlist.firstOrNull())
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+
+
     suspend fun getApkUpdateVersionData(): Result<UpdateInfo?> {
         return try {
             val response = supabaseConfig.database

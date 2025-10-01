@@ -30,6 +30,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.time.Duration.Companion.seconds
 
 @Singleton
 class SupabaseConfig @Inject constructor() {
@@ -59,14 +60,14 @@ class SupabaseConfig @Inject constructor() {
                 install(Storage)
 
                 // Use OkHttp engine with WebSocket support and better Android compatibility
-                httpEngine = OkHttp.create {
+  /*              httpEngine = OkHttp.create {
                     // Add logging interceptor for debugging
                     addInterceptor { chain ->
                         val request = chain.request()
                         Log.d("HTTP-REQ", "Headers: ${request.headers}")
                         chain.proceed(request)
                     }
-                    
+
                     // Add retry interceptor for network issues
                     addInterceptor { chain ->
                         val request = chain.request()
@@ -75,34 +76,22 @@ class SupabaseConfig @Inject constructor() {
                         } catch (e: Exception) {
                             Log.w("HTTP-REQ", "Request failed, retrying: ${e.message}")
                             // Add a small delay before retry
-                            kotlinx.coroutines.runBlocking { 
-                                kotlinx.coroutines.delay(1000) 
+                            kotlinx.coroutines.runBlocking {
+                                kotlinx.coroutines.delay(1000)
                             }
                             chain.proceed(request)
                         }
                     }
+                }*/
+                httpEngine = OkHttp.create {
+                    // Logging interceptor
+                    addInterceptor { chain ->
+                        val request = chain.request()
+                        Log.d("HTTP-REQ", "Headers: ${request.headers}")
+                        chain.proceed(request)
+                    }
                 }
 
-                // ✅ Correct way: use DefaultRequest plugin
-               /* httpConfig {
-                    install(io.ktor.client.plugins.DefaultRequest) {
-                        headers.append(
-                            "X-Postgrest-Claims",
-                            """{"device_id":"$myDeviceId"}"""
-                        )
-                    }
-                }*/
-                // Add global headers
-                // ✅ Add global headers
-               /* httpConfig {
-                    defaultRequest {
-                        Log.d(TAG, "Device id 2:: $myDeviceId")
-                        headers.append(
-                            "X_Postgrest_Claims",
-                            """{"device_id":"$myDeviceId"}"""
-                        )
-                    }
-                }*/
             }.also {
                 Log.d(TAG, "Supabase client initialized successfully")
             }

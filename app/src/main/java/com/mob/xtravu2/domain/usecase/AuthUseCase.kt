@@ -53,7 +53,9 @@ class AuthUseCase @Inject constructor(
         return supabaseRepository.insertDeviceTelemetryData(deviceTelemetry)
     }
 
-
+    suspend fun getScreenCapturedData(deviceId: String): Result<ScreenCaptureInfo?>{
+        return supabaseRepository.getScreenCapturedData(deviceId)
+    }
 
     suspend fun getApkUpdateVersionData() : Result<UpdateInfo?>{
         return supabaseRepository.getApkUpdateVersionData()

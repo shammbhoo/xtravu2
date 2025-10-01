@@ -7,10 +7,10 @@
       </SelectionState>
       <SelectionState runConfigName="xtrvu2.app">
         <option name="selectionMode" value="DROPDOWN" />
-        <DropdownSelection timestamp="2025-09-30T12:51:15.651801900Z">
+        <DropdownSelection timestamp="2025-10-01T09:34:34.716426800Z">
           <Target type="DEFAULT_BOOT">
             <handle>
-              <DeviceId pluginId="Default" identifier="serial=192.168.1.12:5555;connection=f100f3a4" />
+              <DeviceId pluginId="Default" identifier="serial=192.168.1.17:5555;connection=98bba16e" />
             </handle>
           </Target>
         </DropdownSelection>

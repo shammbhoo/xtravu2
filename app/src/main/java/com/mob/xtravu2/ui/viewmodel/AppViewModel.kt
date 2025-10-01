@@ -372,13 +372,23 @@ class AppViewModel @Inject constructor(
 
                     if (deviceId.isNotEmpty()) {
 
-                        // Retry playlist operations first
-                        Log.d("AppViewModel", "🔄 Retrying playlist operations...")
-                        getDeviceDataByDeviceId(context, deviceId)
-
-                        // Small delay to ensure subscriptions are stopped
+                        // Force reconnect realtime websocket (network loss = websocket dead)
+                        Log.d("AppViewModel", "🔄 Force reconnecting realtime websocket after network restore...")
+                        try {
+                            supabaseRealTimeRepository.forceReconnectForInstantUpdates()
+                            Log.d("AppViewModel", "✅ Realtime websocket reconnected successfully")
+                        } catch (e: Exception) {
+                            Log.e("AppViewModel", "❌ Failed to reconnect realtime: ${e.message}")
+                        }
+                        
+                        // Small delay for reconnection to stabilize
                         delay(1000)
+
+                        // Retry playlist operations and fetch latest data
+                        Log.d("AppViewModel", "🔄 Fetching latest data after network restore...")
+                        getDeviceDataByDeviceId(context, deviceId)
                         getScheduleJsonPlaylist(context, deviceId)
+                        getScreenCapturedData(context)
 
                         // Small delay before starting subscriptions
                         delay(1000)
@@ -1537,6 +1547,37 @@ fun uploadScreenShotFileBitmap( organizationId: String,
         }
 
     }
+    fun getScreenCapturedData(context: Context) {
+        viewModelScope.launch {
+            try {
+                if (!isInternetConnected()) {
+                    Log.w("AppViewModel", "ApkVersionNo internet connection available, skipping login attempt")
+                    _uiState.update { it.copy(error = "ApkVersion No internet connection. Please check your network and try again.") }
+                    return@launch
+                }
+                val deviceId=getDeviceId(context)
+                val result = authUseCase.getScreenCapturedData(deviceId)
+
+                result.fold(
+                    onSuccess = { screenCapturedInfo ->
+                        Log.d("AppViewModel", "📡 Received ScreenCapture update: $screenCapturedInfo")
+                        if (screenCapturedInfo != null) {
+                            handleScreenCaptureUpdate(screenCapturedInfo)
+                        } else {
+                            Log.w("AppViewModel", "ScreenCapture data is null ")
+                        }
+                    },
+                    onFailure = { exception ->
+                        Log.e("AppViewModel", "Failed to get ScreenCapture data: ${exception.message}", exception)
+                        println("Error getting ScreenCapture data: ${exception.message}")
+                    }
+                )
+            } catch (e: Exception) {
+                Log.e("AppViewModel", "Exception in ScreenCapture: ${e.message}", e)
+                e.printStackTrace()
+            }
+        }
+    }
 
     fun getApkUpdateVersionData() {
         viewModelScope.launch {
@@ -1971,6 +2012,15 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                 // Start health monitoring for real-time subscriptions
                 supabaseRealTimeRepository.startHealthMonitoring()
                 Log.d("AppViewModel", "🔍 Started health monitoring for real-time subscriptions")
+                
+                // Register catch-up mechanism - fetch latest data after reconnection
+                supabaseRealTimeRepository.setOnReconnectedCallback {
+                    Log.d("AppViewModel", "🔄 Connection restored! Fetching latest data to catch up on missed updates...")
+                    getDeviceDataByDeviceId(context, deviceId)
+                    getScheduleJsonPlaylist(context, deviceId)
+                    getScreenCapturedData(context)
+                    Log.d("AppViewModel", "✅ Catch-up data fetch completed")
+                }
 
                 // Get initial data
                 getDeviceDataByDeviceId(context, deviceId)
@@ -2005,6 +2055,7 @@ fun uploadScreenShotFileBitmap( organizationId: String,
     
     /**
      * Validate that all subscriptions are working properly
+     * Note: Uses unified channel approach (1 channel for all subscriptions)
      */
     private suspend fun validateAllSubscriptions() {
         try {
@@ -2013,22 +2064,25 @@ fun uploadScreenShotFileBitmap( organizationId: String,
             val metrics = supabaseRealTimeRepository.getRealtimePerformanceMetrics()
             Log.d("AppViewModel", "🔍 Subscription validation: $metrics")
             
-            val activeChannelsCount = metrics["activeChannelsCount"] as? Int ?: 0
+            val unifiedChannelActive = metrics["unifiedChannelActive"] as? Boolean ?: false
             val channelConfigsCount = metrics["channelConfigsCount"] as? Int ?: 0
+            val tableSubscriptionsCount = metrics["tableSubscriptionsCount"] as? Int ?: 0
             val isConnected = metrics["isConnected"] as? Boolean ?: false
             
-            if (activeChannelsCount == 0) {
-                Log.w("AppViewMoSubscription validation:del", "⚠️ No active subscriptions found, retrying...")
-                // Retry subscriptions - need to get context from somewhere
-                // subcribeAllChannels(context, deviceId) // Commented out to avoid context issue
+            // For unified channel approach, we only need 1 active channel with multiple table subscriptions
+            if (channelConfigsCount == 0) {
+                Log.w("AppViewModel", "⚠️ No subscriptions found, skipping validation...")
             } else if (!isConnected) {
-                Log.w("AppViewModel", "⚠️ Subscriptions active but no connection, forcing reconnect...")
+                Log.w("AppViewModel", "⚠️ Subscriptions configured but no connection, forcing reconnect...")
                 supabaseRealTimeRepository.forceReconnectForInstantUpdates()
-            } else if (activeChannelsCount < channelConfigsCount) {
-                Log.w("AppViewModel", "⚠️ Missing channels detected ($activeChannelsCount/$channelConfigsCount), forcing resubscription...")
+            } else if (!unifiedChannelActive && channelConfigsCount > 0) {
+                Log.w("AppViewModel", "⚠️ Subscriptions configured but unified channel not active, forcing resubscription...")
+                supabaseRealTimeRepository.forceResubscribeAllChannels()
+            } else if (tableSubscriptionsCount < channelConfigsCount) {
+                Log.w("AppViewModel", "⚠️ Missing table subscriptions ($tableSubscriptionsCount/$channelConfigsCount), forcing resubscription...")
                 supabaseRealTimeRepository.forceResubscribeAllChannels()
             } else {
-                Log.d("AppViewModel", "✅ All subscriptions validated successfully ($activeChannelsCount/$channelConfigsCount)")
+                Log.d("AppViewModel", "✅ All subscriptions validated successfully (unified channel active with $tableSubscriptionsCount/$channelConfigsCount subscriptions)")
             }
             
         } catch (e: Exception) {
@@ -2056,6 +2110,23 @@ fun uploadScreenShotFileBitmap( organizationId: String,
             } catch (e: Exception) {
                 Log.e("AppViewModel", "❌ Error testing device pairing update: ${e.message}")
             }
+        }
+    }
+    
+    /**
+     * Diagnose realtime connection issues (for debugging)
+     */
+    fun diagnoseRealtimeConnection() {
+        val diagnosis = supabaseRealTimeRepository.diagnoseRealtimeIssues()
+        Log.d("AppViewModel", diagnosis)
+        
+        // Also log if flow collection job is dead
+        val metrics = supabaseRealTimeRepository.getRealtimePerformanceMetrics()
+        val jobActive = supabaseRealTimeRepository.getDetailedSubscriptionInfo()["unifiedChannelJobActive"] as? Boolean ?: false
+        
+        if (!jobActive) {
+            Log.e("AppViewModel", "❌ CRITICAL: Flow collection job is NOT running! This is why updates aren't coming through!")
+            Log.e("AppViewModel", "💡 Solution: Call forceResubscribeAllChannels() to restart flow collection")
         }
     }
 
