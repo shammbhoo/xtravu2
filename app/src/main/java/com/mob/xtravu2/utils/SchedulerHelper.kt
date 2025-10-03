@@ -208,7 +208,9 @@ fun getScheduleJsonConfig(
     val allEvents = expandedSchedules.flatMap { it.events }
     println("🕐 Scheduler - Total events after filtering: ${allEvents.size}")
     
-    val nowActiveEvents = allEvents.filter { isNowWithinRange(it.start_time, it.end_time) }
+    val nowActiveEvents = allEvents.filter {
+        isNowWithinRange(it.start_time, it.end_time)
+    }
     println("🕐 Scheduler - Events currently in time range: ${nowActiveEvents.size}")
     println("nowActiveEvents::$nowActiveEvents")
 

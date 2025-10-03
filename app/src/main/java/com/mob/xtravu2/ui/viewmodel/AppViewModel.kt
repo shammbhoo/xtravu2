@@ -984,7 +984,14 @@ fun uploadScreenShotFileBitmap( organizationId: String,
     private suspend fun handleScheduleJsonUpdate(context: Context, scheduleJsonConfig: ScheduleJsonConfig) {
         try {
             Log.d("AppViewModel", "📡 Unified subscription received schedule update: $scheduleJsonConfig")
-            scheduleJsonPlaylistParsing(context, scheduleJsonConfig)
+            if (scheduleJsonConfig.schedule_json!=null){
+                scheduleJsonPlaylistParsing(context, scheduleJsonConfig)
+            }
+            else{
+                getScheduleJsonPlaylist(context,scheduleJsonConfig.device_id)
+            }
+
+
         } catch (e: Exception) {
             Log.e("AppViewModel", "Error handling schedule JSON update: ${e.message}", e)
         }
