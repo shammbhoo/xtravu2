@@ -287,8 +287,19 @@ class UpdateDownloadService @Inject constructor() {
      */
     fun canInstallPackages(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            context.packageManager.canRequestPackageInstalls()
+            // For Android 8.0+, check if "Install unknown apps" is enabled for this app
+            try {
+                // Use PackageManager to check if we can request package installs
+                // This returns true if the setting is enabled, false if disabled
+                val canInstall = context.packageManager.canRequestPackageInstalls()
+                Log.d(TAG, "Install permission check: canRequestPackageInstalls=$canInstall")
+                canInstall
+            } catch (e: Exception) {
+                Log.e(TAG, "Error checking install permission: ${e.message}")
+                false
+            }
         } else {
+            // For Android 7.1 and below, no special permission needed
             true
         }
     }

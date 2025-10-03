@@ -52,6 +52,9 @@ class MainActivity : ComponentActivity() {
     // Update manager for auto-update functionality
     @Inject
     lateinit var updateManager: UpdateManager
+    
+    // Track if install permission has been requested to avoid repeated requests
+    private var installPermissionRequested = false
 
     
     // Overlay permission request launcher
@@ -623,9 +626,16 @@ class MainActivity : ComponentActivity() {
      * Request install unknown apps permission if needed
      */
     private fun requestInstallPermissionIfNeeded() {
+        // Avoid repeated permission requests
+        if (installPermissionRequested) {
+            Log.d("MainActivity", "🔧 Install permission already requested in this session, skipping...")
+            return
+        }
+        
         if (::updateManager.isInitialized) {
             if (!updateManager.canInstallPackages(this)) {
                 Log.d("MainActivity", "🔧 Requesting install unknown apps permission...")
+                installPermissionRequested = true
                 requestInstallPermission()
             } else {
                 Log.d("MainActivity", "✅ Install unknown apps permission already granted")

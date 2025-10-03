@@ -1320,7 +1320,7 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                     result.fold(
                         onSuccess = { scheduleJsonConfig  ->
                             println("Retry scheduleJsonConfig::$scheduleJsonConfig")
-                            if (scheduleJsonConfig?.schedule_json!=null) {
+                            if (scheduleJsonConfig!=null) {
                                 scheduleJsonPlaylistParsing(context, scheduleJsonConfig)
                             }
                             else{
@@ -1343,6 +1343,10 @@ fun uploadScreenShotFileBitmap( organizationId: String,
     fun scheduleJsonPlaylistParsing(context: Context,scheduleJsonConfig:ScheduleJsonConfig?){
         try {
             if (scheduleJsonConfig!=null){
+                if (scheduleJsonConfig.schedule_json==null){
+                    clearDownloadedScheduleData(context)
+                    return
+                }
 
                 // Check if playlist has been updated by comparing timestamps
                 val newTimestamp = scheduleJsonConfig.schedule_json_timestamp ?: ""

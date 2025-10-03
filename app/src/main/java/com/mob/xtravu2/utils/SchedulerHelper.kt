@@ -169,25 +169,47 @@ fun getScheduleJsonConfig(
 
     val scheduleJsonList = scheduleJsonConfig?.schedule_json ?: return fallbackPlaylistConfig
     println("schedulehelper scheduleJsonConfig::$scheduleJsonConfig")
+    println("🕐 Scheduler - Processing ${scheduleJsonList.size} schedules")
+    println("🕐 Scheduler - Fallback playlist config: $fallbackPlaylistConfig")
 
     // 🔹 1. Expand recurring events before filtering
     val expandedSchedules = scheduleJsonList.map { schedule ->
-        val expandedEvents = schedule.events.map { event ->
-            val nextStart = getNextOccurrence(event.start_time, event.repeated)
-            val nextEnd = getNextOccurrence(event.end_time, event.repeated)
-            event.copy(
-                start_time = nextStart,
-                end_time = nextEnd
-            )
+        val expandedEvents = schedule.events.mapNotNull { event ->
+            println("🕐 Scheduler - Processing event: ${event.start_time} to ${event.end_time}, repeated: ${event.repeated}")
+            
+            // For "none" repeated events, check if they're still active (not completed)
+            if (event.repeated.isNullOrBlank() || event.repeated.lowercase() == "none") {
+                val isCompleted = isEventCompleted(event.start_time, event.end_time)
+                println("🕐 Scheduler - None repeated event, isCompleted: $isCompleted")
+                if (isCompleted) {
+                    // Event is completed, return null to exclude it from active events
+                    null
+                } else {
+                    // Event is still active, use original times
+                    println("🕐 Scheduler - None repeated event still active: ${event.start_time} to ${event.end_time}")
+                    event
+                }
+            } else {
+                // For recurring events, get current occurrence
+                val currentStart = getCurrentOccurrence(event.start_time, event.repeated)
+                val currentEnd = getCurrentOccurrence(event.end_time, event.repeated)
+                println("🕐 Scheduler - Expanded recurring event: $currentStart to $currentEnd")
+                event.copy(
+                    start_time = currentStart,
+                    end_time = currentEnd
+                )
+            }
         }
+        println("🕐 Scheduler - Schedule ${schedule.priority_order} has ${expandedEvents.size} active events after filtering")
         schedule.copy(events = expandedEvents)
     }
 
     // 🔹 2. Collect all active events across ALL schedules
-    val nowActiveEvents = expandedSchedules
-        .flatMap { it.events }
-        .filter { isNowWithinRange(it.start_time, it.end_time) }
-
+    val allEvents = expandedSchedules.flatMap { it.events }
+    println("🕐 Scheduler - Total events after filtering: ${allEvents.size}")
+    
+    val nowActiveEvents = allEvents.filter { isNowWithinRange(it.start_time, it.end_time) }
+    println("🕐 Scheduler - Events currently in time range: ${nowActiveEvents.size}")
     println("nowActiveEvents::$nowActiveEvents")
 
     // 🔹 3. If any event is active → pick by lowest priority_order
@@ -200,6 +222,7 @@ fun getScheduleJsonConfig(
     }
 
     // 🔹 4. If no event active → fallback
+    println("🕐 Scheduler - No active events found, returning fallback playlist")
     return fallbackPlaylistConfig
 }
 
