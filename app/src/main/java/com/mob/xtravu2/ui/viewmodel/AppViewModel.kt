@@ -1807,11 +1807,11 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                 println("Error checking existing auth: ${e.message}")
                 // Fallback to OnBoarding screen
             //    sharedPreferencesManager?.saveStringData(context, ACCESS_TOKEN, null)
-                sharedPreferencesManager?.clearAllData(context)
+              /*  sharedPreferencesManager?.clearAllData(context)
                 _uiState.update {
                     it.copy(screen = Screen.OnBoarding,
                         isAuthenticated = false)
-                }
+                }*/
             }
         }
     }
