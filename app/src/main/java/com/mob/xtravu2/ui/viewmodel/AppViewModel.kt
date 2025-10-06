@@ -38,6 +38,7 @@ import com.mob.xtravu2.utils.FileDownloadManager
 import com.mob.xtravu2.utils.SharedPreferencesManager
 
 import com.mob.xtravu2.utils.getScheduleJsonConfig
+import com.mob.xtravu2.utils.getScheduleJsonConfigWithState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -1243,6 +1244,9 @@ fun uploadScreenShotFileBitmap( organizationId: String,
             Log.w("AppViewModel", "COLLECT: Received null device data, skipping")
             return
         }
+        if (updatedDevice.device_id==null){
+            return
+        }
 
         // Update UI state with device information
         _uiState.update { it.copy(
@@ -1793,7 +1797,8 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                     println("No access token found, navigating to OnBoarding screen")
                     sharedPreferencesManager?.clearAllData(context)
                     _uiState.update {
-                        it.copy(screen = Screen.OnBoarding,
+                        it.copy(
+                            screen = Screen.OnBoarding,
                             actionSubscribeAllChannelReqId = System.currentTimeMillis(),
                             isAuthenticated = false)
                     }
@@ -1876,13 +1881,13 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                         println("yes internet access")
                        // clearDownloadedData(context)
                       //  clearDownloadedScheduleData(context)
-                        sharedPreferencesManager?.clearAllData(context)
+                       /* sharedPreferencesManager?.clearAllData(context)
                         _uiState.update { it.copy(
                             isLoading = false,
                             isAuthenticated = false,
                             screen = Screen.OnBoarding,//If failed then got onboard screen
                             error = "Authentication failed: ${error?.message ?: "Unknown error"}"
-                        ) }
+                        ) }*/
                     }
 
                 }
@@ -2396,7 +2401,12 @@ fun uploadScreenShotFileBitmap( organizationId: String,
                  println("playlistConfig::"+ Gson().toJson(playlistConfig))
                  println("playlistConfig::$playlistConfig")
 
-                 val storedConfig =getScheduleJsonConfig(scheduleJsonConfig,playlistConfig)
+                 val (storedConfig, updatedScheduleConfig) = getScheduleJsonConfigWithState(scheduleJsonConfig,playlistConfig)
+                 
+                 // Save the updated schedule config back to SharedPreferences to persist state changes
+                 if (updatedScheduleConfig != null) {
+                     sharedPreferencesManager.saveScheduleJsonConfig(context, updatedScheduleConfig)
+                 }
 
                  println("storedConfig::$storedConfig")
                  println("storedConfig::"+ Gson().toJson(storedConfig))
